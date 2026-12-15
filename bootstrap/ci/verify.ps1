@@ -57,7 +57,9 @@ $checks = @(
                  "codebuild:CreateWebhook", "codebuild:UpdateWebhook", "codebuild:DeleteWebhook"
        Resource = "arn:aws:codebuild:${Region}:${account}:project/rl-ci-cb"; Expect = $both },
     @{ Actions = "codebuild:ImportSourceCredentials", "codebuild:DeleteSourceCredentials"; Resource = "*"; Expect = $both },
-    @{ Actions = "codeconnections:CreateConnection", "codeconnections:GetConnectionToken", "codeconnections:UseConnection"
+    # CreateConnection has no connection ARN yet: the simulator matches it only against "*".
+    @{ Actions = "codeconnections:CreateConnection", "codestar-connections:CreateConnection"; Resource = "*"; Expect = $both },
+    @{ Actions = "codeconnections:GetConnectionToken", "codeconnections:UseConnection", "codeconnections:DeleteConnection"
        Resource = "arn:aws:codeconnections:${Region}:${account}:connection/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"; Expect = $both },
     @{ Actions = "logs:DeleteLogGroup", "logs:PutRetentionPolicy"
        Resource = "arn:aws:logs:${Region}:${account}:log-group:/aws/codebuild/rl-ci-cb"; Expect = $both },

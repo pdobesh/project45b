@@ -300,7 +300,11 @@ Progress (2026-12-15, branch `phase-2-bootstrap-ci`):
 - [x] `check_repo.py`: lock files may hold only `hashicorp/aws`; module sources only `./` or `../`, also in `.tftest.hcl`.
 - [x] `.tflint.hcl` (terraform `recommended`, AWS ruleset 0.50.0); tflint and trivy config are clean, run in WSL. Adding them to `ci` is a separate pull request.
 - `experiment.tf` and `var.codebuild_experiment` are deferred to Phase 6: there is nothing to switch before then.
-- [ ] Owner: steps 1–3 above, then Claude runs `verify.ps1`.
+- [x] Pull request #1 merged (rebase), `ci` green on the pull request and on `main`; the base-branch checker ran for the first time.
+- [x] Step 1: environment `lab` created by Claude through the API at the owner's request, 2026-12-15. Settings gate: PASS. `prevent_self_review` is off on purpose: the owner is the only reviewer.
+- [x] Step 2: the owner applied `bootstrap/ci`: 9 added (`docs/evidence/apply-log.md`).
+- [x] Step 3: the owner set the secret `ACCOUNT_ID` through the web UI. `gh.exe` started from WSL in the app's terminal did not see the owner's login. Its value is proven by the first run of Phase 3. The repository has exactly one secret and no variables.
+- [x] `verify.ps1`: 124 checks, 0 failed (`docs/evidence/policy-check/verify-2026-12-15.txt`). The roles with their exact trust conditions are in `roles-2026-12-15.txt`. The policy simulator matches `CreateConnection` only against `*`, so that check uses `*`.
 
 **Checkpoint:** two roles under `/rl/ci/` with the exact `sub` values (`aws iam get-role`, masked); `verify.ps1` all PASS.
 
