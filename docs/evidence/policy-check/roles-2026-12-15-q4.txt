@@ -1,0 +1,80 @@
+aws iam get-role / list-role-policies / list-attached-role-policies, profile default (read-only), 2026-12-15T19:11:24Z, after the Q4 apply
+
+== rl-ci-plan
+{
+    "Arn": "arn:aws:iam::<account-id>:role/rl/ci/rl-ci-plan",
+    "Path": "/rl/ci/",
+    "MaxSessionDuration": 3600,
+    "CreateDate": "2026-12-15T16:54:33+00:00",
+    "Trust": {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "Main",
+                "Effect": "Allow",
+                "Principal": {
+                    "Federated": "arn:aws:iam::<account-id>:oidc-provider/token.actions.githubusercontent.com"
+                },
+                "Action": "sts:AssumeRoleWithWebIdentity",
+                "Condition": {
+                    "StringEquals": {
+                        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                        "token.actions.githubusercontent.com:sub": "repo:pdobesh@354404008/project45b@1497788619:ref:refs/heads/main",
+                        "token.actions.githubusercontent.com:job_workflow_ref": [
+                            "pdobesh/project45b/.github/workflows/terraform-apply.yml@refs/heads/main",
+                            "pdobesh/project45b/.github/workflows/drift.yml@refs/heads/main"
+                        ]
+                    }
+                }
+            },
+            {
+                "Sid": "PullRequest",
+                "Effect": "Allow",
+                "Principal": {
+                    "Federated": "arn:aws:iam::<account-id>:oidc-provider/token.actions.githubusercontent.com"
+                },
+                "Action": "sts:AssumeRoleWithWebIdentity",
+                "Condition": {
+                    "StringEquals": {
+                        "token.actions.githubusercontent.com:workflow": "terraform-plan",
+                        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                        "token.actions.githubusercontent.com:sub": "repo:pdobesh@354404008/project45b@1497788619:pull_request"
+                    }
+                }
+            }
+        ]
+    }
+}
+inline policies: guardrails read state
+attached managed policies: 0
+
+== rl-ci-apply
+{
+    "Arn": "arn:aws:iam::<account-id>:role/rl/ci/rl-ci-apply",
+    "Path": "/rl/ci/",
+    "MaxSessionDuration": 3600,
+    "CreateDate": "2026-12-15T16:54:33+00:00",
+    "Trust": {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "LabEnvironment",
+                "Effect": "Allow",
+                "Principal": {
+                    "Federated": "arn:aws:iam::<account-id>:oidc-provider/token.actions.githubusercontent.com"
+                },
+                "Action": "sts:AssumeRoleWithWebIdentity",
+                "Condition": {
+                    "StringEquals": {
+                        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                        "token.actions.githubusercontent.com:ref": "refs/heads/main",
+                        "token.actions.githubusercontent.com:job_workflow_ref": "pdobesh/project45b/.github/workflows/terraform-apply.yml@refs/heads/main",
+                        "token.actions.githubusercontent.com:sub": "repo:pdobesh@354404008/project45b@1497788619:environment:lab"
+                    }
+                }
+            }
+        ]
+    }
+}
+inline policies: guardrails manage read state
+attached managed policies: 0

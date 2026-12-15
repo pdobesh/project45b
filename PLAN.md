@@ -8,8 +8,7 @@ written for: accounts that cannot have an OIDC provider. The experiment includes
 of the brief, and it is removed again when they are done.
 
 Status: Phases 0–3 done (2026-12-15); variant C chosen by the owner on 2026-12-15 (section 1c).
-Next: the owner applies the `job_workflow_ref` trust (Q4) in `bootstrap/ci`, then Phase 4, the apply
-workflow.
+Next: Phase 4, the apply workflow. The `job_workflow_ref` trust (Q4) is applied.
 Working folder: `C:\pokusy\project45b`.
 Repository: `pdobesh/project45b`, **public**. On the GitHub free plan, environment protection rules
 need a public repository.
@@ -346,11 +345,16 @@ Progress (2026-12-15, branch `phase-3-plan-workflow`):
   - **`ACCOUNT_ID` proven:** the role was assumed and the bucket found.
   - No object was left under `project45b/lab/`. The session has no denied call in CloudTrail.
 - [x] Scan of the public output: the plan log, the `ci` log and the comment hold no 12-digit number (except the documentation examples), no token, no key and no path.
-- [ ] Q4 decision (branch `q4-job-workflow-ref`): the `main` and `lab` statements pin `job_workflow_ref` with `StringEquals`. The pull request statement keeps `workflow = terraform-plan`: a pull request runs its own file, and its ref would need `StringLike`.
+- [x] Q4 decision (pull request #4): the `main` and `lab` statements pin `job_workflow_ref` with `StringEquals`. The pull request statement keeps `workflow = terraform-plan`: a pull request runs its own file, and its ref would need `StringLike`.
   - `terraform test` passes and fails with a wildcard.
   - `plan -lock=false` with `default`: 0 to add, 2 to change (only `assume_role_policy`), 0 to destroy.
   - Access Analyzer: no errors. The two by-design findings of Phase 2 remain.
-  - Owner: merge, then `tools/apply.py bootstrap/ci`. Then Claude saves the roles and `verify.ps1` again. The next run of `terraform-plan` and the first run of `terraform-apply` (Phase 4) prove the new trust.
+  - Owner applied it on 2026-12-15 (`docs/evidence/apply-log.md`): 0 to add, 2 to change, 0 to destroy.
+  - Afterwards, all checks with the read-only profile:
+    - `get-role` shows the three statements as designed (`docs/evidence/policy-check/roles-2026-12-15-q4.txt`);
+    - `plan -lock=false` shows no changes;
+    - `verify.ps1`: 124 checks, 0 failed, the same results as in Phase 2 (`verify-2026-12-15-q4.txt`).
+  - Still open: real runs prove the new trust. The next run of `terraform-plan` proves the `PullRequest` statement. The first run of `terraform-apply` (Phase 4) proves `Main` and `LabEnvironment`.
 
 **Checkpoint:** the pull request shows `ci` and one masked plan comment. `gh run view --log` of the plan job contains no 12-digit number and no token.
 
