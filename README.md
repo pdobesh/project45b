@@ -13,15 +13,16 @@ provider. So this repository does both (PLAN.md, variant C):
 - one CodeBuild runner project, `rl-ci-cb`, is a short experiment with the brief's negative tests;
 - the experiment is removed when the tests are done.
 
-The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phases 0–1 prepared; the repository is
-not created yet.
+The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phases 0–2 done; Phase 3 (the plan
+workflow) in progress.
 
 | Path | What |
 |---|---|
 | `.github/workflows/ci.yml` | The only required check. GitHub-hosted, no AWS: unit tests, workflow and repository rules, gitleaks, `terraform fmt`/`validate`/`test` |
-| `bootstrap/ci/` | *(Phase 2)* The roles `rl-ci-plan` and `rl-ci-apply`. *(Phase 6)* The experiment's runner project, webhook and GitHub link. Applied by the owner with `tools/apply.py`, never by the pipeline |
-| `infra/lab/` | *(Phase 3)* What the pipeline plans and applies |
-| `tools/` | `apply.py` (owner and break-glass), `mask.py`, the CI checkers, the Terraform and gitleaks installers, `probe.ps1` (gate of the experiment) |
+| `.github/workflows/terraform-plan.yml` | Pull requests that touch `infra/lab` or its tools: plan with the OIDC role `rl-ci-plan`, one masked plan comment. Forks are skipped |
+| `bootstrap/ci/` | The roles `rl-ci-plan` and `rl-ci-apply`. *(Phase 6)* The experiment's runner project, webhook and GitHub link. Applied by the owner with `tools/apply.py`, never by the pipeline |
+| `infra/lab/` | What the pipeline plans and applies: three SSM parameters and a log group under `/rl/lab/` |
+| `tools/` | `oidc_env.sh` (the only code that touches the ID token), `pr_comment.py`, `plan_stats.py`, `mask.py`, `apply.py` (owner and break-glass), the CI checkers, the Terraform and gitleaks installers, `probe.ps1` (gate of the experiment) |
 | `docs/evidence/` | Probe outputs, GitHub settings, negative tests, policy check |
 
 ## Local checks
@@ -41,7 +42,8 @@ It plans to a file, shows it, asks you to type the root's name, applies exactly 
 appends a masked record to `docs/evidence/apply-log.md`.
 
 Before the first apply of a root, copy its `backend.hcl.example` to `backend.hcl` (gitignored) and
-replace `<account-id>`. After applying `bootstrap/ci`, `bootstrap/ci/verify.ps1` (read-only profile)
+replace `<account-id>`. For `infra/lab` that file holds only the bucket: the key and the lock settings
+are fixed in its `providers.tf`, the same for the pipeline and for break-glass. After applying `bootstrap/ci`, `bootstrap/ci/verify.ps1` (read-only profile)
 checks the roles with the IAM policy simulator and saves the masked result under
 `docs/evidence/policy-check/`.
 

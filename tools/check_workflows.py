@@ -20,7 +20,9 @@ Exit code 1 if any rule is broken. The rules that matter most:
   and `aws` either through a reviewed `tools/*.py` script or, with stderr, to a file that is not a
   public sink (job summary, outputs, stdout);
 - scripts expand only a few fixed `${{ }}` values; everything else goes through `env:`;
-- besides `GITHUB_TOKEN`, the only secret is `ACCOUNT_ID`, passed through `env:` of a job with AWS access.
+- besides `GITHUB_TOKEN`, the only secret is `ACCOUNT_ID`, passed through `env:` of a job with AWS access;
+- in a job with AWS access, secrets go into a step's `env:`, never the job's, and the GitHub token only
+  into a step whose one command is `python tools/pr_comment.py` or `python tools/drift_issue.py`.
 
 This is a text check that guards against mistakes, not a sandbox: deliberate obfuscation gets
 through, and a pull request can change this file too (on pull requests `ci` therefore also runs the
@@ -125,6 +127,9 @@ PUBLIC_SINK = re.compile(r"GITHUB_STEP_SUMMARY|GITHUB_OUTPUT|GITHUB_ENV|GITHUB_S
 TO_REVIEWED_SCRIPT = re.compile(r"\|\s*python3?\s+tools/[A-Za-z0-9_]+\.py\b")
 CAPTURED = re.compile(r"=\$\(\s*(terraform|aws)\b")
 SHOW_FILE = re.compile(r"(^|[\s|;&(])(cat|head|tail|tee|less|more)\b")
+# In a job with AWS access the GitHub token goes only to the one command that posts masked text.
+GITHUB_TOKEN_REF = re.compile(r"\bsecrets\s*\.\s*GITHUB_TOKEN\b|\bgithub\s*\.\s*token\b")
+TOKEN_STEP = re.compile(r"^\s*python3?\s+tools/(pr_comment|drift_issue)\.py(\s|$)")
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -385,6 +390,10 @@ def check_workflow(name: str, text: str) -> list[str]:
             if TRACE.search(job_text) or TRACE.search(str(workflow.get("env", ""))):
                 bad(where, "no shell tracing or Terraform debug logs (`set -x`, `xtrace`, `SHELLOPTS`, "
                            "`BASH_ENV`, `PS4`, `TF_LOG`) in a job with AWS access")
+            job_env = str(job.get("env", ""))
+            if SECRET_NAME.search(job_env) or GITHUB_TOKEN_REF.search(job_env):
+                bad(where, "in a job with AWS access, a secret goes into the `env:` of the step that needs it, "
+                           "not into the job's `env:`")
         elif re.search(r"secrets\s*\.\s*ACCOUNT_ID", job_text):
             bad(where, "`ACCOUNT_ID` belongs only in jobs with AWS access")
 
@@ -392,6 +401,11 @@ def check_workflow(name: str, text: str) -> list[str]:
             step_where = f"{where}, step {step.get('name') or index + 1}"
             if has_aws and any(TRACE_SHELL.search(s) for s in _shells(workflow, job, step)):
                 bad(step_where, "no shell tracing (`-x`, `xtrace`) in a job with AWS access")
+            if has_aws and GITHUB_TOKEN_REF.search(str(step.get("env", ""))):
+                commands = _commands(str(step.get("run", "")))
+                if len(commands) != 1 or "|" in commands[0] or not TOKEN_STEP.match(commands[0]):
+                    bad(step_where, "in a job with AWS access, the GitHub token goes only to a step whose one "
+                                    "command is `python tools/pr_comment.py` or `python tools/drift_issue.py`")
             for script in _scripts(step):
                 for expression in EXPRESSION.findall(script):
                     if SECRET_NAME.search(expression):
