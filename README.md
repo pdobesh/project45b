@@ -40,6 +40,11 @@ python -m venv .venv
 It plans to a file, shows it, asks you to type the root's name, applies exactly that file and
 appends a masked record to `docs/evidence/apply-log.md`.
 
+Before the first apply of a root, copy its `backend.hcl.example` to `backend.hcl` (gitignored) and
+replace `<account-id>`. After applying `bootstrap/ci`, `bootstrap/ci/verify.ps1` (read-only profile)
+checks the roles with the IAM policy simulator and saves the masked result under
+`docs/evidence/policy-check/`.
+
 ```powershell
 $env:AWS_PROFILE = "tf-admin"
 python tools/apply.py bootstrap/ci

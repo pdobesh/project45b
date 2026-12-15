@@ -37,6 +37,32 @@ def test_allowed(line):
     assert scan_text("f.txt", line) == []
 
 
+LOCK = '''provider "registry.terraform.io/hashicorp/aws" {
+  version = "6.75.0"
+}
+'''
+
+
+@pytest.mark.parametrize("path, text, expected", [
+    ("bootstrap/ci/.terraform.lock.hcl", LOCK, []),
+    ("bootstrap/ci/.terraform.lock.hcl", LOCK + 'provider "registry.terraform.io/hashicorp/random" {\n}\n',
+     ["bootstrap/ci/.terraform.lock.hcl: provider registry.terraform.io/hashicorp/random is not allowed "
+      "(only hashicorp/aws)"]),
+    ("infra/lab/main.tf", 'module "x" {\n  source = "./modules/x"\n}\n', []),
+    ("infra/lab/main.tf", 'module "x" {\n  source = "../shared"\n  count = 1\n}\n', []),
+    ("infra/lab/main.tf", 'module "x" {\n  for_each = {}\n  source   = "terraform-aws-modules/vpc/aws"\n}\n',
+     ["infra/lab/main.tf:1: module source must be a local path (./ or ../)"]),
+    ("infra/lab/main.tf", 'module "x" {\n  source = "git::https://example.com/m.git"\n}\n',
+     ["infra/lab/main.tf:1: module source must be a local path (./ or ../)"]),
+    ("bootstrap/ci/tests/ci.tftest.hcl", 'run "a" {\n  module {\n    source = "hashicorp/x/aws"\n  }\n}\n',
+     ["bootstrap/ci/tests/ci.tftest.hcl:2: module source must be a local path (./ or ../)"]),
+    ("bootstrap/ci/providers.tf", 'terraform {\n  required_providers {\n    aws = {\n      source = "hashicorp/aws"\n'
+     '    }\n  }\n}\n', []),
+])
+def test_terraform_findings(path, text, expected):
+    assert check_repo.terraform_findings(path, text) == expected
+
+
 def test_findings_do_not_contain_the_value():
     (finding,) = scan_text("f.txt", f"x {FAKE_ID} y")
     assert FAKE_ID not in finding

@@ -1,0 +1,6 @@
+# Copy to backend.hcl (gitignored) and replace <account-id>. tools/apply.py passes it to init.
+bucket       = "tfstate-<account-id>-eu-north-1"
+key          = "project45b/bootstrap-ci/terraform.tfstate"
+region       = "eu-north-1"
+use_lockfile = true
+encrypt      = true
