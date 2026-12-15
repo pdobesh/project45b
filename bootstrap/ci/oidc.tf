@@ -1,5 +1,5 @@
 # GitHub Actions jobs log in to AWS with a short-lived OIDC token (tools/oidc_env.sh). GitHub
-# holds no AWS key. Each role trusts exact claims only, all under StringEquals.
+# holds no AWS key. Each role trusts exact claims only, all under StringEquals, no wildcards.
 
 data "aws_caller_identity" "current" {}
 
@@ -24,25 +24,43 @@ locals {
   # repos/<owner>/<repo>/actions/oidc/customization/sub on 2026-12-15: use_default, immutable).
   sub_prefix = "repo:${var.github_owner}@${var.github_owner_id}/${var.github_repo}@${var.github_repo_id}:"
 
-  # Claims each role requires, besides aud = sts.amazonaws.com. A list means "any of".
+  workflows = "${var.github_owner}/${var.github_repo}/.github/workflows"
+
+  # Role -> trust statement (Sid) -> claims it requires besides aud = sts.amazonaws.com, all under
+  # StringEquals. A list means "any of". A role can be assumed if any one statement matches.
   #
-  # `workflow` is the workflow's `name:`. tools/check_workflows.py ties it to the file name, so on
-  # main it names a reviewed file. On a pull request the branch's own file runs, so there it only
-  # guards against mistakes. `job_workflow_ref` (file and ref) would be stronger. GitHub's claim
-  # reference describes it for reusable workflows only, so it is not used until Phase 3 has seen it in
-  # a real token of this repository (PLAN.md question Q4). An absent claim would lock the role out.
+  # On main only reviewed, merged files run, so the main and lab statements pin the exact workflow
+  # file and ref with `job_workflow_ref`. The first plan run (PLAN.md question Q4) showed that the
+  # tokens of this repository's plain workflows carry it, for example
+  # "pdobesh/project45b/.github/workflows/terraform-plan.yml@refs/pull/3/merge".
+  #
+  # A pull request runs the branch's own workflow file, which its author can change, so pinning the
+  # file there would add nothing (and its ref, refs/pull/<n>/merge, would need StringLike). The pull
+  # request statement requires `workflow` (the `name:`) instead: it keeps the other workflows' runs on a
+  # pull request away from the role, and tools/check_workflows.py ties the name to the file.
   #
   # `ref` keeps rl-ci-apply on main even if the branch rule of environment lab were loosened
   # (question Q3).
-  trusted_claims = {
+  trust = {
     "rl-ci-plan" = {
-      sub      = ["${local.sub_prefix}pull_request", "${local.sub_prefix}ref:refs/heads/main"]
-      workflow = ["terraform-plan", "terraform-apply", "drift"]
+      PullRequest = {
+        sub      = ["${local.sub_prefix}pull_request"]
+        workflow = ["terraform-plan"]
+      }
+      Main = {
+        sub = ["${local.sub_prefix}ref:refs/heads/main"]
+        job_workflow_ref = [
+          "${local.workflows}/terraform-apply.yml@refs/heads/main",
+          "${local.workflows}/drift.yml@refs/heads/main",
+        ]
+      }
     }
     "rl-ci-apply" = {
-      sub      = ["${local.sub_prefix}environment:lab"]
-      workflow = ["terraform-apply"]
-      ref      = ["refs/heads/main"]
+      LabEnvironment = {
+        sub              = ["${local.sub_prefix}environment:lab"]
+        job_workflow_ref = ["${local.workflows}/terraform-apply.yml@refs/heads/main"]
+        ref              = ["refs/heads/main"]
+      }
     }
   }
 
@@ -53,7 +71,7 @@ locals {
 }
 
 resource "aws_iam_role" "ci" {
-  for_each = local.trusted_claims
+  for_each = local.trust
 
   name                 = each.key
   path                 = "/rl/ci/"
@@ -63,18 +81,18 @@ resource "aws_iam_role" "ci" {
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      {
-        Sid       = "GitHubActionsOidc"
+      for sid, claims in each.value : {
+        Sid       = sid
         Effect    = "Allow"
         Principal = { Federated = data.aws_iam_openid_connect_provider.github.arn }
         Action    = "sts:AssumeRoleWithWebIdentity"
         Condition = {
           StringEquals = merge(
             { "${local.oidc_host}:aud" = "sts.amazonaws.com" },
-            { for claim, values in each.value : "${local.oidc_host}:${claim}" => values },
+            { for claim, values in claims : "${local.oidc_host}:${claim}" => values },
           )
         }
-      },
+      }
     ]
   })
 }
