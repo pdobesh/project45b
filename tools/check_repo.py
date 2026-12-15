@@ -43,6 +43,41 @@ FORBIDDEN_FILE_EXCEPTIONS = ["*.tfvars.example", ".env.example"]
 FORBIDDEN_DIRS = {".terraform", ".venv", ".probe-tmp"}
 FORBIDDEN_PATHS = {".claude/settings.local.json"}
 
+# Provider and module code runs with the pipeline role during `terraform plan`, so only reviewed
+# code may be loaded: the AWS provider (pinned with hashes in the lock files, which `ci` uses with
+# -lockfile=readonly) and modules from this repository.
+ALLOWED_PROVIDERS = {"registry.terraform.io/hashicorp/aws"}
+LOCK_PROVIDER = re.compile(r'^\s*provider\s+"([^"]+)"', re.MULTILINE)
+MODULE_BLOCK = re.compile(r'(?m)^\s*module\b[^{\n]*\{')
+SOURCE = re.compile(r'(?m)^\s*source\s*=\s*"([^"]*)"')
+
+
+def _block(text: str, start: int) -> str:
+    """The text of the block whose `{` is at or after `start`, up to its matching `}`."""
+    depth, i = 0, text.index("{", start)
+    for j in range(i, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[j], 0)
+        if depth == 0:
+            return text[i:j + 1]
+    return text[i:]
+
+
+def terraform_findings(path: str, text: str) -> list[str]:
+    """Providers other than hashicorp/aws in a lock file; module sources that are not local paths."""
+    findings = []
+    name = path.rsplit("/", 1)[-1]
+    if name == ".terraform.lock.hcl":
+        for provider in LOCK_PROVIDER.findall(text):
+            if provider not in ALLOWED_PROVIDERS:
+                findings.append(f"{path}: provider {provider} is not allowed (only hashicorp/aws)")
+    elif name.endswith((".tf", ".tftest.hcl")):
+        for match in MODULE_BLOCK.finditer(text):
+            for source in SOURCE.findall(_block(text, match.start())):
+                if not source.startswith(("./", "../")):
+                    line = text.count("\n", 0, match.start()) + 1
+                    findings.append(f"{path}:{line}: module source must be a local path (./ or ../)")
+    return findings
+
 
 def forbidden_path(path: str) -> str | None:
     """Return why a repository path must not be tracked, or None."""
@@ -102,7 +137,9 @@ def main() -> int:
         data = full.read_bytes()
         if b"\0" in data[:8192]:
             continue  # binary
-        findings += scan_text(rel, data.decode("utf-8", errors="replace"))
+        text = data.decode("utf-8", errors="replace")
+        findings += scan_text(rel, text)
+        findings += terraform_findings(rel, text)
     for finding in findings:
         print(finding)
     if findings:

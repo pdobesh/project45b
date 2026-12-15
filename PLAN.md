@@ -89,7 +89,7 @@ identities as WARN (section E of `.claude/agents/public-repo-security.md`).
 | What | Where in this brief |
 |---|---|
 | gitleaks 8.30.1 (a pre-commit hook in an earlier project) | `ci` installs the pinned binary and scans the full history. The security agent runs it from WSL `Ubuntu-24.04`. No pre-commit hook here: commits are made from Windows, where pre-commit is not installed |
-| trivy and tflint as pinned binaries with SHA-256; `.tflint.hcl` (terraform `recommended`, AWS ruleset) | `ci`, Phase 2, when the first Terraform root exists |
+| trivy and tflint as pinned binaries with SHA-256; `.tflint.hcl` (terraform `recommended`, AWS ruleset) | Phase 2: run locally in WSL. In `ci` from a separate pull request (pinned binaries, plugin signature) |
 | One plan comment per pull request, found by a marker and updated | `terraform-plan.yml`, Phase 3. The text comes from `tools/mask.py`: a public repository cannot print the raw plan to the log |
 | One drift issue per root; comments while it stays open | `drift.yml`, Phase 8, masked |
 | `default_tags` `Project` and `ManagedBy = terraform`; a cost estimate with every plan | `bootstrap/ci` and `infra/lab`, Phases 2–3 |
@@ -144,7 +144,7 @@ Phases 0–1 survive unchanged: `ci.yml`, the checkers, `mask.py`, `apply.py`, t
 | A3 | `tools/apply.py` | Written here for the owner. It runs `init`, `plan -out` and show, asks for a typed confirmation, runs `apply <plan file>`, deletes the plan file and appends a masked record to `docs/evidence/apply-log.md`. Allowed roots: `bootstrap/ci`; `infra/lab` only with `--break-glass`. Claude never runs it | `bootstrap/ci` needs it on day one |
 | A4 | ADR | `docs/adr/0001-ci-identity-oidc-vs-codebuild.md`. Numbering restarts per repository, as in `project45`. It covers the choice (OIDC), the measured comparison with the CodeBuild runner, and what the account still allows around it (section 1b) | One record, with evidence from both paths |
 | O1 | OIDC provider | Not created here. `data "aws_iam_openid_connect_provider"` by URL. An account has one provider per URL, and it is owned by `projekt41/bootstrap`. Every pipeline role is explicitly denied changes to it | Two owners of one provider would fight; the data source fails loudly if it disappears |
-| O2 | Trust | `sts:AssumeRoleWithWebIdentity`, `StringEquals` only. `aud = sts.amazonaws.com`. `sub` with the numeric owner and repository IDs, `repo:pdobesh@354404008/project45b@<repo-id>:…`; the prefix format was confirmed for this owner by `projekt41`'s Phase 1 probe. `rl-ci-plan`: `…:pull_request` and `…:ref:refs/heads/main`. `rl-ci-apply`: `…:environment:lab` only. `max_session_duration = 3600`. Open: also bind the workflow file (`job_workflow_ref`, question Q4) | The apply role is unreachable without the environment, and so without the reviewer and the `main`-only branch rule. IDs make a renamed or re-created repository a different subject. Without Q4, any workflow on `main` that names environment `lab` gets the apply role after approval |
+| O2 | Trust | `sts:AssumeRoleWithWebIdentity`, `StringEquals` only. `aud = sts.amazonaws.com`. `sub` with the numeric owner and repository IDs, `repo:pdobesh@354404008/project45b@<repo-id>:…`; the prefix format was confirmed for this owner by `projekt41`'s Phase 1 probe. `rl-ci-plan`: `…:pull_request` and `…:ref:refs/heads/main`. `rl-ci-apply`: `…:environment:lab` only. `max_session_duration = 3600`. Also `workflow` (the workflow's `name:`, tied to its file by the checker) for both roles, and `ref = refs/heads/main` for `rl-ci-apply`. `job_workflow_ref` (file and ref) would be stronger; it waits for Phase 3 (question Q4) | The apply role is unreachable without the environment, and so without the reviewer and the `main`-only branch rule. IDs make a renamed or re-created repository a different subject. Without Q4, any workflow on `main` that names environment `lab` gets the apply role after approval |
 | O3 | Getting credentials in a job | `tools/oidc_env.sh <role>`:<br>- runs with `set +x`;<br>- requests the ID token with `curl` from `ACTIONS_ID_TOKEN_REQUEST_URL` (audience `sts.amazonaws.com`);<br>- registers it with `::add-mask::`;<br>- writes it to a mode-600 file under `$RUNNER_TEMP` and never prints it;<br>- exports `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ROLE_SESSION_NAME=gha-<run id>-<attempt>` and `AWS_REGION` through `$GITHUB_ENV`.<br>Terraform and the AWS CLI assume the role themselves. No `aws-actions/configure-aws-credentials` | Jobs with AWS access run only `actions/checkout` and `actions/setup-python` (T1). The token never reaches the log |
 | R0 | Runners of the OIDC path | `ubuntu-24.04`, GitHub-hosted. `id-token: write` only at job level and only in the jobs that assume a role | Free for public repositories; no runner to secure |
 | S1 | State and plan files | Shared bucket, keys `project45b/bootstrap-ci/terraform.tfstate` and `project45b/lab/terraform.tfstate`, with `use_lockfile`. Plan files go to `project45b/plans/<commit sha>-<run id>-<attempt>.tfplan`, never to a GitHub artifact: artifacts of a public repository can be downloaded by any signed-in user. The apply job deletes the plan file after a successful apply. Versioning keeps a deleted plan file for 90 days as a noncurrent version, and read-only identities of other projects can read it (section 1b) | One bucket, one convention, no second lifecycle owner. A plan file holds state values. A key with the run ID cannot be placed in advance |
@@ -185,8 +185,8 @@ Phases 0–1 survive unchanged: `ci.yml`, the checkers, `mask.py`, `apply.py`, t
 ├── bootstrap/ci/                 # owner applies with tools/apply.py; the pipeline never touches it
 │   ├── oidc.tf                   # data source of the provider; roles rl-ci-plan, rl-ci-apply
 │   ├── policies.tf               # inline policies via jsonencode, shared deny statements
-│   ├── experiment.tf             # count on var.codebuild_experiment: connection, rl-ci-cb role, project, log group, webhook
-│   ├── variables.tf  outputs.tf  providers.tf  backend.hcl.example  terraform.tfvars.example
+│   ├── experiment.tf             # Phase 6: count on var.codebuild_experiment: connection, rl-ci-cb role, project, log group, webhook
+│   ├── variables.tf  outputs.tf  providers.tf  backend.hcl.example   # variables have public defaults: no tfvars
 │   ├── tests/ci.tftest.hcl       # mocked provider: exact sub, aud, denies, anchored patterns, no privileged mode
 │   └── verify.ps1                # reads IAM (and CodeBuild); policy simulator for every role
 ├── infra/lab/                    # what the pipeline plans and applies (decision A2)
@@ -206,7 +206,7 @@ Phases 0–1 survive unchanged: `ci.yml`, the checkers, `mask.py`, `apply.py`, t
 │   ├── adr/0001-ci-identity-oidc-vs-codebuild.md
 │   └── evidence/  ci-probe/  github-settings/  negative-tests/  policy-check/  no-aws-secrets/  apply-log.md
 ├── .claude/settings.json  .claude/agents/public-repo-security.md
-└── .gitattributes (* text=auto eol=lf)  .gitignore  .terraform-version  CLAUDE.md  PLAN.md  README.md
+└── .gitattributes (* text=auto eol=lf)  .gitignore  .terraform-version  .tflint.hcl  CLAUDE.md  PLAN.md  README.md
 ```
 
 ---
@@ -272,8 +272,8 @@ About seven hours: owner ≈ 2 h, Claude ≈ 5 h. Each phase ends with a checkpo
   - `.yml` only; duplicate YAML keys are refused.
 
   Known limit, recorded in the checker's docstring: it is a text check against mistakes, not a sandbox.
-- [ ] Owner (or Claude on the owner's go-ahead): create the public repository `pdobesh/project45b` and push `main`. Then apply the settings of section 7, except environment `lab` and the secret (Phase 2): ruleset `main-protection` with the required check `ci`, the Actions settings and the security features.
-- Not verified yet: `install_terraform.sh` and `install_gitleaks.sh` on GitHub's runner. Both passed in WSL.
+- [x] 2026-12-15, on the owner's go-ahead: public repository `pdobesh/project45b` created. The two local commits were squashed into one (`11dd5a4`) before the first push, so the history holds no detail of other projects. Fork approval, Actions policy, token and security features were set before the push, the ruleset `main-protection` after it. Gates: WARN before the push (known limits only), WARN after the settings (environment `lab` comes in Phase 2).
+- [x] First `ci` run on GitHub (push to `main`): green, both installers included. The log holds no account ID, e-mail or path.
 
 **Checkpoint:** `ci` is green on a pull request. A scratch branch with an unpinned action, and one with a 12-digit number, make it fail.
 
@@ -288,11 +288,26 @@ About seven hours: owner ≈ 2 h, Claude ≈ 5 h. Each phase ends with a checkpo
   3. `gh secret set ACCOUNT_ID` (from a prompt, not on the command line).
 - `verify.ps1` → `docs/evidence/policy-check/`.
 
+Progress (2026-12-15, branch `phase-2-bootstrap-ci`):
+- [x] Q1: repository ID 1497788619; the `sub` customization is `use_default: true` with the immutable prefix `repo:pdobesh@354404008/project45b@1497788619`.
+- [x] Q4, first half: STS accepts `job_workflow_ref`; whether this repository's tokens carry it is checked in Phase 3 (section 8). Meanwhile the trust requires `workflow` and, for `rl-ci-apply`, `ref = refs/heads/main`. The extra keys are ANDed with `sub`, so they can only narrow the trust.
+- [x] Terraform: `oidc.tf`, `policies.tf`, `providers.tf`, `variables.tf`, `outputs.tf`, `backend.hcl.example`, the lock file for three platforms, and `tests/ci.tftest.hcl` (5 runs). A run with a wrong repository ID fails, as it should.
+- [x] `plan -lock=false` with `default`: 9 to add (2 roles, 7 inline policies), nothing else. The real OIDC provider was found.
+- [x] Access Analyzer `validate-policy` on the planned documents: no errors. One finding fixed: a Deny with `s3:prefix` that a shorter prefix bypasses. Two findings remain by design:
+  - `SPECIFIC_GITHUB_REPO_AND_BRANCH_RECOMMENDED` on `rl-ci-plan`: the `pull_request` subject has no branch;
+  - `CONFIRM_AUDIENCE_CLAIM_TYPE`: a suggestion; `aud` is already a plain `StringEquals`.
+- [x] Inline policy size: `rl-ci-plan` 3,317 and `rl-ci-apply` 4,270 characters, against the limit of 10,240.
+- [x] `check_repo.py`: lock files may hold only `hashicorp/aws`; module sources only `./` or `../`, also in `.tftest.hcl`.
+- [x] `.tflint.hcl` (terraform `recommended`, AWS ruleset 0.50.0); tflint and trivy config are clean, run in WSL. Adding them to `ci` is a separate pull request.
+- `experiment.tf` and `var.codebuild_experiment` are deferred to Phase 6: there is nothing to switch before then.
+- [ ] Owner: steps 1–3 above, then Claude runs `verify.ps1`.
+
 **Checkpoint:** two roles under `/rl/ci/` with the exact `sub` values (`aws iam get-role`, masked); `verify.ps1` all PASS.
 
 ### Phase 3 — `infra/lab` and the plan workflow (45 min)
 - `infra/lab/` with `backend "s3" {}`; `tools/oidc_env.sh`, `tools/pr_comment.py`; `terraform-plan.yml`.
 - First pull request with a lab change. If `init` fails on `ListBucket`, record the prefix it lists (U8).
+- Q4: a one-off step in that run prints the claim names of the ID token and the value of `job_workflow_ref` only (decoded by a reviewed `tools/` script, never the token). Then decide the extra trust pin in `bootstrap/ci`.
 - Until test O-4 (Phase 5) is saved, the owner approves **no** fork run at all. With approval required for all external contributors, no fork run can request a token before that.
 
 **Checkpoint:** the pull request shows `ci` and one masked plan comment. `gh run view --log` of the plan job contains no 12-digit number and no token.
@@ -369,14 +384,14 @@ About seven hours: owner ≈ 2 h, Claude ≈ 5 h. Each phase ends with a checkpo
 | Q1 | Does this repository use the `sub` format with numeric IDs? | Phase 2 (customization endpoint), first plan run | Use the format the claims show; record it |
 | Q2 | Does a fork's pull request get an ID token or the secret? | Phase 5, test O-4 (no fork run is approved before it) | If it gets a token, its `sub` is `…:pull_request`: remove that subject from `rl-ci-plan` at once and plan pull requests without AWS |
 | Q3 | Can a branch other than `main` get the `environment:lab` subject? | Phase 5, test O-1 | Delete `rl-ci-apply`'s trust at once; the environment rule is broken |
-| Q4 | Can the trust also pin the workflow file (`job_workflow_ref`)? | Phase 2 | Without it, any workflow on `main` that names `lab` gets the apply role after approval. The owner's review of workflow changes is then the control; the ADR says so |
+| Q4 | Can the trust also pin the workflow file (`job_workflow_ref`)? | Phase 2: STS accepts `token.actions.githubusercontent.com:job_workflow_ref` for `AssumeRoleWithWebIdentity`. GitHub's claim reference describes the claim for reusable workflows only; whether a plain workflow's token carries it is **not verified**. Until then the trust uses `workflow` and `ref` (decision O2). Phase 3: decode the claim names and the `job_workflow_ref` value of a real token (masked, never the token). If it is present, pin `rl-ci-apply` to `pdobesh/project45b/.github/workflows/terraform-apply.yml@refs/heads/main`, and `rl-ci-plan`'s `main` subject the same way (a pull request's ref is `refs/pull/<n>/merge`, so that needs a second statement) | Without it, any workflow on `main` that names `lab` gets the apply role after approval. The owner's review of workflow changes is then the control; the ADR says so |
 | U1 | Does `ACTOR_ACCOUNT_ID` filter workflow-job-queued events? | Phase 6, test C-1 (a) | The experiment role is read-only, so nothing is changed. Record it: that design would need another control |
 | U2 | Who is `sender` of a job queued after an approval (fork run, environment)? | Phase 6, tests C-1 and C-2 | If it is the approver, approving a fork run hands over the runner role. The rule in section 7 becomes the control, and the ADR says so |
 | U3 | Is `CODEBUILD_BUILD_ID` visible to workflow steps? | Phase 6, step 3 | Record it |
 | U4 | Do webhook deliveries appear under `repos/…/hooks` with the GitHub App link? | `gh api repos/pdobesh/project45b/hooks` in Phase 6 | Evidence comes from the App's delivery page (screenshot) and from the build list |
 | U6 | How long does a job that no runner takes wait before GitHub fails it? | Phase 6, test C-1 | Cancel by hand; note the time |
 | U7 | Is `CreateConnection` allowed on the Free plan? | Phase 6, step 2 | Token fallback, error saved |
-| U8 | Which prefix does the S3 backend list during `init`? | Phase 3, first `init` | Widen `s3:prefix` to exactly that value |
+| U8 | Which prefix does the S3 backend list during `init`, and what does `GetObject` of the not yet existing lab state return when `ListBucket` has a prefix condition? | Phase 3, first `init` and plan | Listing: set `workspace_key_prefix = "project45b/lab/env:"` in the lab backend, so every listed prefix stays under `project45b/lab/`. A 403 instead of 404 on the missing state: record it, then decide between a `Null` condition on `s3:prefix` and creating the state with the first owner apply |
 
 ---
 
