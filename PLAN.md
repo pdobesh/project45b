@@ -8,7 +8,8 @@ written for: accounts that cannot have an OIDC provider. The experiment includes
 of the brief, and it is removed again when they are done.
 
 Status: Phases 0–3 done (2026-12-15); variant C chosen by the owner on 2026-12-15 (section 1c).
-Next: Phase 4, the apply workflow. The `job_workflow_ref` trust (Q4) is applied.
+Now: Phase 4, the apply workflow (written; its first run follows the merge). The `job_workflow_ref`
+trust (Q4) is applied.
 Working folder: `C:\pokusy\project45b`.
 Repository: `pdobesh/project45b`, **public**. On the GitHub free plan, environment protection rules
 need a public repository.
@@ -361,6 +362,34 @@ Progress (2026-12-15, branch `phase-3-plan-workflow`):
 ### Phase 4 — The apply workflow (45 min)
 - `terraform-apply.yml`, `tools/apply_record.py`. Merge the pull request of Phase 3; the owner approves in `lab`.
 - Second merge with no lab change in the plan → `apply` is skipped (decision C2).
+
+Progress (branch `phase-4-apply`):
+- [x] `.github/workflows/terraform-apply.yml`, triggered by a push to `main` or `workflow_dispatch`.
+  - **Job `plan`** (`rl-ci-plan`, no environment, skipped off `main`): `init`, then `plan -detailed-exitcode -out=tfplan`.
+    - With changes, it uploads the file to `project45b/plans/<commit>-<run id>-<attempt>.tfplan`.
+    - Its job outputs are `changes`, `plan_key` and `plan_sha256`.
+    - Its job summary holds the masked plan record: result, cost, commit, run, file and SHA-256, the changed resources and the output.
+  - **Job `apply`** (`needs: plan`, only if `changes == 'true'`, `environment: lab`, `rl-ci-apply`):
+    1. `init`;
+    2. the download, only of a key that names this commit and this run;
+    3. `sha256sum --check --strict` against the plan job's hash;
+    4. `apply -input=false tfplan` (a saved plan: no `-auto-approve`, no new plan) only if the check succeeded;
+    5. the deletion of the plan file after a successful apply;
+    6. the apply record in the job summary.
+  - `concurrency: terraform-apply`, no cancel (decision C1).
+  - A rejected or failed apply leaves its plan file in `plans/`; the record says so. The owner may delete it with `tf-admin`. Versioning keeps a noncurrent copy for 90 days either way (decision S1).
+- [x] `tools/apply_record.py` writes both records, masked. `plan_stats.py` also lists the addresses and actions of the changed resources (no values).
+- [x] Tests:
+  - `test_apply_record.py`;
+  - `test_terraform_apply_workflow.py`, which pins the order download → hash check → apply → delete, because the checker cannot see it (decision G1);
+  - a checker test that refuses `workflow_call` in `terraform-apply`. The trust pins `job_workflow_ref` to this file, so a reusable version would lend the role to its callers.
+- [x] Local checks:
+  - the key pattern and the hash check were tested in Ubuntu bash: a foreign key, a wrong hash and a missing file are refused;
+  - a local `plan -lock=false` with `default` (4 to add) gave a masked plan record;
+  - pytest (Windows and Linux), both checkers (also the version on `main`), `check_repo` and gitleaks passed.
+- [ ] The pull request touches `tools/plan_stats.py`, so `terraform-plan` runs on it. That is the first real run of the new `PullRequest` trust statement (Q4).
+- [ ] Owner: merge. The push starts `terraform-apply`: plan 4 to add, then the owner approves in `lab`. That is the first real run of `Main` and `LabEnvironment`. Claude saves the masked records, the hash check line and the S3 listing.
+- [ ] The next merge without a lab change shows job `apply` skipped (C2).
 
 **Checkpoint:** the job summary holds the apply record; the three parameters and the log group exist; the plan file is gone from `plans/`.
 

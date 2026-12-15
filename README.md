@@ -14,16 +14,17 @@ provider. So this repository does both (PLAN.md, variant C):
 - the experiment is removed when the tests are done.
 
 The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phases 0–3 done: pull requests get a
-masked plan comment ([first run](docs/evidence/ci-runs/2026-12-15-first-plan-run.md)). Next: Phase 4,
-the apply workflow.
+masked plan comment ([first run](docs/evidence/ci-runs/2026-12-15-first-plan-run.md)). Phase 4 in
+progress: the apply workflow is written; its first run follows the merge.
 
 | Path | What |
 |---|---|
 | `.github/workflows/ci.yml` | The only required check. GitHub-hosted, no AWS: unit tests, workflow and repository rules, gitleaks, `terraform fmt`/`validate`/`test` |
 | `.github/workflows/terraform-plan.yml` | Pull requests that touch `infra/lab` or its tools: plan with the OIDC role `rl-ci-plan`, one masked plan comment. Forks are skipped |
+| `.github/workflows/terraform-apply.yml` | Every push to `main`, or a manual run on `main`:<br>1. Job `plan` (`rl-ci-plan`) uploads the plan file to the state bucket and shows the masked plan in its job summary.<br>2. Job `apply` waits for the owner's approval in environment `lab`.<br>3. It then assumes `rl-ci-apply`, checks the file's SHA-256 and applies exactly that file.<br>4. It deletes the file and writes the apply record to its job summary.<br>With no changes, job `apply` is skipped |
 | `bootstrap/ci/` | The roles `rl-ci-plan` and `rl-ci-apply`. *(Phase 6)* The experiment's runner project, webhook and GitHub link. Applied by the owner with `tools/apply.py`, never by the pipeline |
 | `infra/lab/` | What the pipeline plans and applies: three SSM parameters and a log group under `/rl/lab/` |
-| `tools/` | `oidc_env.sh` (the only code that touches the ID token), `pr_comment.py`, `plan_stats.py`, `mask.py`, `apply.py` (owner and break-glass), the CI checkers, the Terraform and gitleaks installers, `probe.ps1` (gate of the experiment) |
+| `tools/` | `oidc_env.sh` (the only code that touches the ID token), `pr_comment.py`, `apply_record.py` (job summaries of `terraform-apply`), `plan_stats.py`, `mask.py`, `apply.py` (owner and break-glass), the CI checkers, the Terraform and gitleaks installers, `probe.ps1` (gate of the experiment) |
 | `docs/evidence/` | Probe outputs, GitHub settings, negative tests, policy check |
 
 ## Local checks

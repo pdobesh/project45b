@@ -142,6 +142,8 @@ def test_repository_workflows_pass():
     ("  push:\n", "  workflow_run:\n", "workflow_run"),
     ("  push:\n", "  issue_comment:\n", "issue_comment"),
     ("  push:\n", "  repository_dispatch:\n", "repository_dispatch"),
+    # The trust pins job_workflow_ref to terraform-apply.yml: a reusable version would lend it out.
+    ("  push:\n", "  workflow_call:\n", "workflow_call"),
     ("permissions:\n  contents: read\njobs:", "jobs:", "top-level `permissions`"),
     ("permissions:\n  contents: read\njobs:", "permissions:\n  contents: read\n  id-token: write\njobs:",
      "belongs at job level"),

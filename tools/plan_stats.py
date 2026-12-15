@@ -8,7 +8,9 @@ Counts follow Terraform's own summary: a replacement counts once in `add` and on
 `resources` is the number of resources with any change.
 
 The JSON of `terraform show -json` holds every value of the plan, sensitive ones included. It is read
-here and never printed: the output holds only counts, resource types and a cost note.
+here and never printed: the output holds only counts, resource types, a cost note and the addresses
+of the changed resources with their action (create, update, replace, delete, forget). Terraform does
+not allow sensitive values in resource addresses (`for_each` keys).
 """
 
 from __future__ import annotations
@@ -43,6 +45,25 @@ def count_changes(plan: dict) -> dict[str, int]:
         if "forget" in actions:
             counts["forget"] += 1
     return counts
+
+
+def action_name(actions: tuple[str, ...]) -> str:
+    if "create" in actions and "delete" in actions:
+        return "replace"
+    if "forget" in actions:
+        return "forget"
+    return actions[0] if len(actions) == 1 else "+".join(actions)
+
+
+def changed_resources(plan: dict) -> list[dict[str, str]]:
+    """Address and action of every resource with a change, in plan order."""
+    changes = []
+    for rc in plan.get("resource_changes") or []:
+        actions = tuple(rc.get("change", {}).get("actions") or ())
+        if not actions or actions in NO_CHANGE:
+            continue
+        changes.append({"action": action_name(actions), "address": str(rc.get("address", "?"))})
+    return changes
 
 
 def summary(counts: dict[str, int]) -> str:
@@ -82,8 +103,8 @@ def main(argv: list[str]) -> int:
     plan = load(argv[0]) if argv else json.load(sys.stdin)
     counts = count_changes(plan)
     types = managed_types(plan)
-    json.dump({"counts": counts, "summary": summary(counts), "types": types, "cost": cost_note(types)},
-              sys.stdout, indent=2)
+    json.dump({"counts": counts, "summary": summary(counts), "types": types, "cost": cost_note(types),
+               "changes": changed_resources(plan)}, sys.stdout, indent=2)
     sys.stdout.write("\n")
     return 0
 
