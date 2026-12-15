@@ -14,8 +14,9 @@ provider. So this repository does both (PLAN.md, variant C):
 - the experiment is removed when the tests are done.
 
 The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phases 0–3 done: pull requests get a
-masked plan comment ([first run](docs/evidence/ci-runs/2026-12-15-first-plan-run.md)). Phase 4 in
-progress: the apply workflow is written; its first run follows the merge.
+masked plan comment ([first run](docs/evidence/ci-runs/2026-12-15-first-plan-run.md)). Phase 4: a
+merge to `main` plans, waits for the owner's approval in `lab` and applies the checked plan file
+([first apply](docs/evidence/ci-runs/2026-12-15-first-apply-run.md)).
 
 | Path | What |
 |---|---|

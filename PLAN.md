@@ -8,8 +8,8 @@ written for: accounts that cannot have an OIDC provider. The experiment includes
 of the brief, and it is removed again when they are done.
 
 Status: Phases 0–3 done (2026-12-15); variant C chosen by the owner on 2026-12-15 (section 1c).
-Now: Phase 4, the apply workflow (written; its first run follows the merge). The `job_workflow_ref`
-trust (Q4) is applied.
+Now: Phase 4, the apply workflow. Its first run applied the lab on 2026-12-15; the check that an
+unchanged lab skips the apply (C2) is left. The `job_workflow_ref` trust (Q4) is applied and proven.
 Working folder: `C:\pokusy\project45b`.
 Repository: `pdobesh/project45b`, **public**. On the GitHub free plan, environment protection rules
 need a public repository.
@@ -355,7 +355,7 @@ Progress (2026-12-15, branch `phase-3-plan-workflow`):
     - `get-role` shows the three statements as designed (`docs/evidence/policy-check/roles-2026-12-15-q4.txt`);
     - `plan -lock=false` shows no changes;
     - `verify.ps1`: 124 checks, 0 failed, the same results as in Phase 2 (`verify-2026-12-15-q4.txt`).
-  - Still open: real runs prove the new trust. The next run of `terraform-plan` proves the `PullRequest` statement. The first run of `terraform-apply` (Phase 4) proves `Main` and `LabEnvironment`.
+  - Proven by real runs in Phase 4 (`docs/evidence/ci-runs/2026-12-15-first-apply-run.md`): `PullRequest` by the `terraform-plan` run of pull request #6; `Main` and `LabEnvironment` by the first `terraform-apply` run.
 
 **Checkpoint:** the pull request shows `ci` and one masked plan comment. `gh run view --log` of the plan job contains no 12-digit number and no token.
 
@@ -387,11 +387,17 @@ Progress (branch `phase-4-apply`):
   - the key pattern and the hash check were tested in Ubuntu bash: a foreign key, a wrong hash and a missing file are refused;
   - a local `plan -lock=false` with `default` (4 to add) gave a masked plan record;
   - pytest (Windows and Linux), both checkers (also the version on `main`), `check_repo` and gitleaks passed.
-- [ ] The pull request touches `tools/plan_stats.py`, so `terraform-plan` runs on it. That is the first real run of the new `PullRequest` trust statement (Q4).
-- [ ] Owner: merge. The push starts `terraform-apply`: plan 4 to add, then the owner approves in `lab`. That is the first real run of `Main` and `LabEnvironment`. Claude saves the masked records, the hash check line and the S3 listing.
+- [x] Pull request #6 touched `tools/plan_stats.py`, so `terraform-plan` ran on it (run 49632013329). `rl-ci-plan` was assumed through the `PullRequest` statement (Q4). Merged with rebase as `c6d4119`.
+- [x] `terraform-apply` run 49632675359, started by the push. Evidence: `docs/evidence/ci-runs/2026-12-15-first-apply-run.md`.
+  - Job `plan` assumed `rl-ci-plan` through `Main` and planned 4 to add. It uploaded the plan file; the read-only profile got the same SHA-256 from S3.
+  - The owner approved in `lab`.
+  - Job `apply` assumed `rl-ci-apply` through `LabEnvironment`. `sha256sum --check` printed `infra/lab/tfplan: OK`, then the apply added 4, and the plan file was deleted.
+  - Both job summaries hold their records.
+  - Afterwards: the three parameters and the log group exist, `plans/` is empty, and a read-only `plan` shows no changes.
+  - CloudTrail shows no denied call. The public logs and summaries hold no account ID or token.
 - [ ] The next merge without a lab change shows job `apply` skipped (C2).
 
-**Checkpoint:** the job summary holds the apply record; the three parameters and the log group exist; the plan file is gone from `plans/`.
+**Checkpoint:** the job summary holds the apply record; the three parameters and the log group exist; the plan file is gone from `plans/`. *Met on 2026-12-15 (run 49632675359).*
 
 ### Phase 5 — OIDC negative tests and evidence (30 min, no second account needed)
 - **Test O-1, wrong branch.** A scratch branch with a job that declares `environment: lab`. GitHub must refuse the deployment (branch policy), so no token with `environment:lab` exists. Save the run.
@@ -475,7 +481,7 @@ Progress (branch `phase-4-apply`):
 | Check | Proof |
 |---|---|
 | A pull request shows `ci` and a masked plan comment | Phase 3; link in the README |
-| A merge waits for approval in `lab`, then applies the saved plan; the record is in the job summary | Phase 4; `apply_record.py` output, hash check in the job log |
+| A merge waits for approval in `lab`, then applies the saved plan; the record is in the job summary | Phase 4: `docs/evidence/ci-runs/2026-12-15-first-apply-run.md` (`apply_record.py` output, hash check in the job log) |
 | No AWS credential in GitHub | `docs/evidence/no-aws-secrets/`: one secret, `ACCOUNT_ID`; no variables |
 | Negative tests saved | `docs/evidence/negative-tests/`: O-1 to O-4 (Phase 5), C-1 and C-2 (Phase 6) |
 | `rl-ci-apply` cannot change any resource of `bootstrap/ci/` | `docs/evidence/policy-check/` (`verify.ps1`) and `terraform test` |
