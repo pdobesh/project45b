@@ -1,0 +1,48 @@
+# Terraform working directories, state and plan files
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Inputs of every Terraform root stay on the owner's machine (account ID, bucket name, e-mail).
+# Only the *.example files are committed.
+*.tfvars
+!*.tfvars.example
+*.auto.tfvars
+backend.hcl
+
+# Scratch files of tools/probe.ps1 (deleted by the script)
+.probe-tmp/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+id_ecdsa*
+credentials*
+
+# Local tooling
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

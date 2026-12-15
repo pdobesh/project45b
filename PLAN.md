@@ -1,0 +1,465 @@
+# Plan: Brief 5b — Terraform in GitHub Actions (variant C: OIDC first, CodeBuild runners as an experiment)
+
+`terraform plan` and `terraform apply` run in GitHub Actions on GitHub-hosted runners. Each job
+assumes an IAM role through the account's GitHub OIDC provider. The apply role trusts only jobs in
+the protected environment `lab`. GitHub holds no AWS credential. Afterwards, a short experiment runs
+the same plan on a single-use runner hosted by AWS CodeBuild. That is the pattern the brief was
+written for: accounts that cannot have an OIDC provider. The experiment includes the negative tests
+of the brief, and it is removed again when they are done.
+
+Status: Phase 0–1 prepared locally; variant C chosen by the owner on 2026-12-15 (section 1c).
+Next: the owner creates the repository (Phase 1), then Phase 2.
+Working folder: `C:\pokusy\project45b`.
+Repository: not created yet. Planned: `pdobesh/project45b`, **public**. On the GitHub free plan,
+environment protection rules need a public repository.
+
+Plan written 2026-12-14, changed to variant C on 2026-12-15. Facts marked *(checked)* were read with
+the read-only profile `default` (`claude-ro`), with `gh`, and from the AWS and Terraform provider
+documentation.
+
+---
+
+## 0. Target picture
+
+```
+GitHub (public repo pdobesh/project45b)                AWS account (Free plan, eu-north-1)
+┌──────────────────────────────────────────────┐       ┌──────────────────────────────────────────────┐
+│ ci.yml               GitHub-hosted, no AWS   │       │ OIDC provider token.actions.github…          │
+│                                              │       │   (owned by projekt41/bootstrap, read here   │
+│ terraform-plan.yml   (pull request)          │  ID   │    with a data source)                       │
+│   job plan  ubuntu-24.04, id-token: write ───┼─token─► role /rl/ci/rl-ci-plan                       │
+│   → masked plan as PR comment                │       │   sub = …:pull_request | …:ref:refs/heads/main│
+│                                              │       │   read lab, lock, write plans/               │
+│ terraform-apply.yml  (push to main)          │       │                                              │
+│   job plan  ubuntu-24.04 ────────────────────┼───────► plan file → s3://<state>/project45b/plans/   │
+│   job apply environment: lab (approval) ─────┼───────► role /rl/ci/rl-ci-apply                      │
+│   → apply record in the job summary          │       │   sub = …:environment:lab                    │
+│                                              │       │   change lab; explicit Deny on bootstrap/ci  │
+│ codebuild-experiment.yml   (Phase 6 only)    │ job   │ CodeBuild project rl-ci-cb   (Phase 6 only)  │
+│   job plan  runs-on codebuild-rl-ci-cb-… ────┼queued─►   webhook: JOB_QUEUED + actor + workflow   │
+└──────────────────────────────────────────────┘       │   role /rl/ci/rl-ci-cb (read lab, lock)      │
+Owner laptop                                           │ infra/lab state: project45b/lab/…tfstate     │
+┌──────────────────────────────────────────────┐       │ bootstrap/ci: the three roles, the           │
+│ tools/apply.py bootstrap/ci  (tf-admin)      ├──────►│   experiment's project, webhook, GitHub link │
+│   also the break-glass path                  │       │                                              │
+└──────────────────────────────────────────────┘       └──────────────────────────────────────────────┘
+```
+
+The OIDC path binds trust to signed token claims that AWS STS checks: repository, owner and their
+numeric IDs, plus the event or environment. The CodeBuild path binds trust to the project and to what
+its webhook filter lets in. The experiment measures the difference instead of assuming it.
+
+---
+
+## 1. Where things stand *(checked 2026-12-14)*
+
+| Fact | Value | Consequence |
+|---|---|---|
+| Probe 1, `aws codebuild list-projects` | `[]`, no error | CodeBuild answers on the Free plan; nothing to clean up |
+| Probe 2, ARM quotas | Small 15, Medium 15, Large 15, XLarge 0, 2XLarge 0 concurrent builds | `ARM_CONTAINER` small is allowed. This does **not** rule out "Cannot have more than 0 builds in queue": only probe 3 shows that |
+| Probe 3, throwaway build | **not run**; it needs the admin profile | Gate of the CodeBuild experiment (Phase 6) only; the OIDC path does not depend on it |
+| Probe 4, owner's GitHub ID | `354404008` (`pdobesh`) | Part of the OIDC `sub` and the `ACTOR_ACCOUNT_ID` pattern `^354404008$` |
+| IAM | no role named `rl-*`, nothing under `/rl/`. OIDC providers: 0 at 16:38 UTC, **1 since 16:56 UTC** (section 1c). CI users with long-lived access keys and their roles, from an earlier private project (section 1b) | `rl-plan` and `rl-apply`, which the brief builds on, do not exist (section 2, decision A1) |
+| CodeConnections, source credentials | none; `list-connections` answers without error | Read access works; whether `CreateConnection` is allowed shows in Phase 6 |
+| State bucket | Shared `tfstate-<ACCOUNT_ID>-eu-north-1`; versioning on; no Object Lock. One lifecycle rule (noncurrent versions: 90 days, keep 10), owned by another project. Prefixes of other projects | State keys go under `project45b/`. `s3:BypassGovernanceRetention` has no effect today; it is still denied. A deleted plan file stays as a noncurrent version for 90 days |
+| `claude-ro` | can call `iam:SimulatePrincipalPolicy` | The policy check of the acceptance list needs no admin |
+| Earlier briefs | `projekt41` (Brief 1) applied its OIDC provider and roles `gha-plan`, `gha-apply`, `gha-cleanup` on 2026-12-14 (ADR `0002-oidc-roles.md`). `project45` (Brief 5): ADR `0001-no-aws-access-from-ci.md`. No `tools/apply.py`, `ci.yml` or lab infrastructure to reuse | This brief writes them (decisions A1–A3) |
+| Local tools | Terraform 1.17.0, AWS CLI 2.39.5, `gh` 2.98.0 (scopes `repo`, `workflow`), Git, Python 3.12 | Enough |
+| Documentation (CodeBuild) | The label `codebuild-<project>-${{ github.run_id }}-${{ github.run_attempt }}` is required. The project buildspec is ignored unless the label `buildspec-override:true` is present. One runner serves one job and is then terminated. Label overrides (`image:`, `instance-size:`, `fleet:`, `buildspec-override:`) have no documented off switch. `WORKFLOW_NAME` is documented for workflow-job-queued events, `BASE_REF` only for pull requests, `HEAD_REF` not for workflow jobs. Patterns are RE2, and the page gives no advice on anchoring. Workflow secrets are not masked unless the job calls `::add-mask::` | The documentation does not say that `ACTOR_ACCOUNT_ID` applies to workflow-job-queued events: the experiment has to prove it (section 8, U1) |
+
+---
+
+## 1b. Other CI identities in the account *(checked 2026-12-14)*
+
+The owner's other projects reach this account from GitHub Actions too: the OIDC roles of `projekt41`,
+and long-lived access keys held by an earlier private project. The details stay in the owner's private
+notes, not in this public repository.
+
+**What it means for this brief.** "GitHub holds no AWS credential" will be true for `project45b`, not
+for the account. The explicit denies of the `/rl/ci/` roles bind those roles only. Another identity with
+write access to IAM or CodeBuild can change `bootstrap/ci` around them. A read-only identity can read
+every state file and plan file in the shared bucket, noncurrent versions included. ADR 0001 says this.
+
+**Owner's decision (not done by Claude).** Restrict or retire the long-lived keys, and move that project
+to OIDC roles like the ones here once Phase 4 works. Until then the security agent reports such
+identities as WARN (section E of `.claude/agents/public-repo-security.md`).
+
+**Taken over from earlier projects.**
+
+| What | Where in this brief |
+|---|---|
+| gitleaks 8.30.1 (a pre-commit hook in an earlier project) | `ci` installs the pinned binary and scans the full history. The security agent runs it from WSL `Ubuntu-24.04`. No pre-commit hook here: commits are made from Windows, where pre-commit is not installed |
+| trivy and tflint as pinned binaries with SHA-256; `.tflint.hcl` (terraform `recommended`, AWS ruleset) | `ci`, Phase 2, when the first Terraform root exists |
+| One plan comment per pull request, found by a marker and updated | `terraform-plan.yml`, Phase 3. The text comes from `tools/mask.py`: a public repository cannot print the raw plan to the log |
+| One drift issue per root; comments while it stays open | `drift.yml`, Phase 8, masked |
+| `default_tags` `Project` and `ManagedBy = terraform`; a cost estimate with every plan | `bootstrap/ci` and `infra/lab`, Phases 2–3 |
+| `.claude/settings.json` deny list | Tightened here. `*terraform* apply*` also catches `terraform -chdir=… apply`, `terraform.exe apply` and `wsl … terraform apply`. Also denied: `apply.py`, `create-access-key`, `gh secret set`, `gh variable set` |
+
+**Ruled out here:**
+- access keys in GitHub secrets;
+- administrator access for CI;
+- environments without a reviewer or with admin bypass;
+- `allowed_actions: all`;
+- `ubuntu-latest`;
+- third-party setup actions;
+- the state bucket name with the account ID in a `.tf` file.
+
+From `project42`: `sha_pinning_required = true` and `can_admins_bypass = false` on the environment.
+`projekt41` got both on 2026-12-15.
+
+---
+
+## 1c. The OIDC premise changed on 2026-12-14 *(checked; `docs/evidence/ci-probe/05-oidc-provider-appeared.txt`)*
+
+| Time (UTC) | Event |
+|---|---|
+| 2026-11-11 14:34 | `tf-admin` calls `iam:CreateOpenIDConnectProvider` → `AccessDenied`, explicit deny (the Free plan SCP) |
+| 2026-12-14 16:56 | `tf-admin` calls it again → **success**. In the same second, the provider `token.actions.githubusercontent.com` (audience `sts.amazonaws.com`) and the `projekt41` roles `gha-plan`, `gha-apply`, `gha-cleanup` are created |
+| 2026-12-14 17:18 | Account plan still `FREE`, `ACTIVE`, about 200 USD credit, ends 2027-05-09 |
+
+The brief's reason, "this account cannot have an IAM OIDC provider", is no longer true.
+
+Options:
+- **A**: continue as written.
+- **B**: switch to OIDC.
+- **C**: both. OIDC is the main path, and the CodeBuild runner becomes a short experiment with the negative tests.
+
+**Owner's decision, 2026-12-15: C.** What changes compared with the original plan:
+- `rl-ci-plan` and `rl-ci-apply` are OIDC roles for GitHub-hosted runners, not CodeBuild service roles. The apply role trusts only `environment:lab` of this repository (decision O2).
+- One CodeBuild project, `rl-ci-cb`, exists only during Phase 6. Its role can read the lab and lock the state, nothing more. It carries the CodeBuild negative tests and the build-minute measurement. The GitHub link (CodeConnections) and the webhook exist only for it.
+- Probe 3 gates Phase 6, not the brief.
+- No `examples/github-oidc/`: the real roles are the example. The ADR compares both designs with evidence from this repository.
+- The notifier (N1) is dropped. Every apply needs the owner's approval in `lab`, and GitHub e-mails that request.
+
+Phases 0–1 survive unchanged: `ci.yml`, the checkers, `mask.py`, `apply.py`, the security agent, `probe.ps1`.
+
+---
+
+## 2. Decisions fixed up front
+
+| # | Topic | Decision | Why |
+|---|---|---|---|
+| A1 | Missing `rl-plan` / `rl-apply` | The permissions of `rl-ci-plan`, `rl-ci-apply` and `rl-ci-cb` are written here from scratch, scoped to `infra/lab`. They follow the split of `projekt41/bootstrap/iam_policies.tf`: state, read, manage, guardrails | There is nothing to inherit from |
+| A2 | What the pipeline manages | New root `infra/lab/`: three `aws_ssm_parameter` under `/rl/lab/` and one `aws_cloudwatch_log_group` `/rl/lab/demo`. Later briefs add resources and widen the roles through `bootstrap/ci` | Costs nothing and applies in seconds. Every action has a resource-level ARN, and a console edit makes visible drift |
+| A3 | `tools/apply.py` | Written here for the owner. It runs `init`, `plan -out` and show, asks for a typed confirmation, runs `apply <plan file>`, deletes the plan file and appends a masked record to `docs/evidence/apply-log.md`. Allowed roots: `bootstrap/ci`; `infra/lab` only with `--break-glass`. Claude never runs it | `bootstrap/ci` needs it on day one |
+| A4 | ADR | `docs/adr/0001-ci-identity-oidc-vs-codebuild.md`. Numbering restarts per repository, as in `project45`. It covers the choice (OIDC), the measured comparison with the CodeBuild runner, and what the account still allows around it (section 1b) | One record, with evidence from both paths |
+| O1 | OIDC provider | Not created here. `data "aws_iam_openid_connect_provider"` by URL. An account has one provider per URL, and it is owned by `projekt41/bootstrap`. Every pipeline role is explicitly denied changes to it | Two owners of one provider would fight; the data source fails loudly if it disappears |
+| O2 | Trust | `sts:AssumeRoleWithWebIdentity`, `StringEquals` only. `aud = sts.amazonaws.com`. `sub` with the numeric owner and repository IDs, `repo:pdobesh@354404008/project45b@<repo-id>:…`; the prefix format was confirmed for this owner by `projekt41`'s Phase 1 probe. `rl-ci-plan`: `…:pull_request` and `…:ref:refs/heads/main`. `rl-ci-apply`: `…:environment:lab` only. `max_session_duration = 3600`. Open: also bind the workflow file (`job_workflow_ref`, question Q4) | The apply role is unreachable without the environment, and so without the reviewer and the `main`-only branch rule. IDs make a renamed or re-created repository a different subject. Without Q4, any workflow on `main` that names environment `lab` gets the apply role after approval |
+| O3 | Getting credentials in a job | `tools/oidc_env.sh <role>`:<br>- runs with `set +x`;<br>- requests the ID token with `curl` from `ACTIONS_ID_TOKEN_REQUEST_URL` (audience `sts.amazonaws.com`);<br>- registers it with `::add-mask::`;<br>- writes it to a mode-600 file under `$RUNNER_TEMP` and never prints it;<br>- exports `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ROLE_SESSION_NAME=gha-<run id>-<attempt>` and `AWS_REGION` through `$GITHUB_ENV`.<br>Terraform and the AWS CLI assume the role themselves. No `aws-actions/configure-aws-credentials` | Jobs with AWS access run only `actions/checkout` and `actions/setup-python` (T1). The token never reaches the log |
+| R0 | Runners of the OIDC path | `ubuntu-24.04`, GitHub-hosted. `id-token: write` only at job level and only in the jobs that assume a role | Free for public repositories; no runner to secure |
+| S1 | State and plan files | Shared bucket, keys `project45b/bootstrap-ci/terraform.tfstate` and `project45b/lab/terraform.tfstate`, with `use_lockfile`. Plan files go to `project45b/plans/<commit sha>-<run id>-<attempt>.tfplan`, never to a GitHub artifact: artifacts of a public repository can be downloaded by any signed-in user. The apply job deletes the plan file after a successful apply. Versioning keeps a deleted plan file for 90 days as a noncurrent version, and read-only identities of other projects can read it (section 1b) | One bucket, one convention, no second lifecycle owner. A plan file holds state values. A key with the run ID cannot be placed in advance |
+| S2 | Account ID out of the public repository and logs | The one repository secret is `ACCOUNT_ID`, an identifier rather than a credential, set by the owner. GitHub masks it in every log, and runs from forks do not receive it. Jobs build the role ARN, the bucket name (`-backend-config="bucket=tfstate-${ACCOUNT_ID}-eu-north-1"`) and `MASK_ACCOUNT_ID` from it. Terraform output goes to files; only `tools/mask.py` output is printed, posted or summarised. `ci` fails if a tracked file contains a 12-digit number | A role ARN in a variable would print unmasked in the first step that uses it (as `projekt41` found). `::add-mask::` covers the log only, not text sent through the API |
+| S3 | The plan that is applied is the plan that was shown | Job `plan` of `terraform-apply.yml` (on `main`) computes the SHA-256 of the plan file and publishes it and the S3 key as job outputs. Job `apply` reads both from `needs.plan.outputs`, downloads the file and compares the hash before `terraform apply`; a mismatch stops the job. Pull-request plans are never uploaded | `rl-ci-plan` can write `plans/`, and the `pull_request` subject shares that role. Without the hash, a branch job could replace the file between plan and approval |
+| T1 | Terraform and actions | `tools/install_terraform.sh` installs the version from `.terraform-version`, checked against `tools/terraform.sha256` (`linux_amd64` and `linux_arm64`). Used by every workflow; no `hashicorp/setup-terraform`. Jobs that hold AWS credentials or run on CodeBuild use only `actions/*` actions pinned by SHA, no `container:` or `services:` | Every step of such a job can use the role |
+| T2 | Lock files | `terraform providers lock -platform=windows_amd64 -platform=linux_amd64 -platform=linux_arm64`; CI runs `init -lockfile=readonly` | GitHub-hosted is amd64, the CodeBuild runner ARM |
+| G1 | Workflow guards | Jobs that assume a role skip fork pull requests (`if:` same repository). `tools/check_workflows.py`, run by `ci`, enforces the CI rules of `CLAUDE.md`:<br>- a list of workflows, their names tied to their file names, and their triggers;<br>- a list of reviewed action SHAs;<br>- which workflow may assume which role, and `environment: lab` for the apply role;<br>- the exact CodeBuild label;<br>- jobs with AWS access: only checkout and setup-python, no downloads, no tracing or environment dumps, `terraform` and `aws` output to a file or through `mask.py`;<br>- `ACCOUNT_ID` as the only secret, only through `env:`.<br>On pull requests `ci` also runs the checker of the base branch, so a rule change is merged on its own first. Not checkable statically: that the apply job applies the reviewed plan and checks the hash (S3). That is covered by review and by the Phase 4–5 evidence | The `if:` is comfort: a pull request can delete it. The trust policy, the environment, the GitHub settings and the owner's review are the security |
+| C1 | Concurrency | `terraform-apply.yml`: `concurrency: terraform-apply`, no cancel. `terraform-plan.yml`: per pull request, cancel in progress | One apply at a time. Terraform rejects a stale saved plan, and the run is started again |
+| C2 | No change, no apply | Job `plan` uses `-detailed-exitcode`. Exit 0 → output `changes=false`; job `apply` is skipped and no approval is asked | Saves approvals |
+| L1 | GitHub link (Phase 6) | Variable `codebuild_experiment`: `off` → `pending` → `connection` → back to `off`; fallback `pat`. `pending` creates the connection, the role and the log group. After the console handshake, `connection` adds the project and the webhook. `pat` uses a token imported into the account and no connection. `source.auth { type = "CODECONNECTIONS" }` at project level | A webhook cannot be created while the connection is `PENDING`. Two plain applies instead of `-target`. `off` removes everything, including the link |
+| W1 | Webhook filter (Phase 6) | One filter group: `EVENT = WORKFLOW_JOB_QUEUED`, `ACTOR_ACCOUNT_ID = ^354404008$`, `WORKFLOW_NAME = ^codebuild-experiment$` | Anchored; the experiment workflow only |
+| R1 | Runner project `rl-ci-cb` (Phase 6) | As in the brief: `GITHUB` source, `ARM_CONTAINER`, `BUILD_GENERAL1_SMALL`, `aws/codebuild/amazonlinux-aarch64-standard:3.0`, inline no-op buildspec, `privileged_mode = false`, `concurrent_build_limit = 1`, `build_timeout = 20`, `queued_timeout = 5`, no VPC, no artifacts, own log group with 7 days retention. Role read-only plus the state lock | Enough to plan; a filter that fails hands out no write access |
+| X1 | Guard rails for Claude | `.claude/settings.json` copied from `project45`, plus denies on `apply.py`, `import-source-credentials`, `create-access-key`, `gh secret set` and `gh variable set` | Owner-only rules enforced by the harness |
+
+---
+
+## 3. Who does what
+
+| | Owner | Claude |
+|---|---|---|
+| AWS | Every `tools/apply.py` run (profile `tf-admin`); probe 3; the console handshake of the connection or `import-source-credentials` (Phase 6) | All Terraform and scripts; `fmt`, `validate`, `terraform test`; `plan -lock=false` with `default`; read-only checks; `verify.ps1` |
+| GitHub | Creating the repository, or a go-ahead for Claude to create it; the secret `ACCOUNT_ID`; environment `lab`; every approval; the second account for the fork tests (Phases 5–6) | Workflows; pull requests; on request the `gh api` calls for settings and for saving evidence |
+| Never | — | `tf-admin`, `terraform apply`, `apply.py`, approving a deployment, setting a secret or variable, entering a token |
+
+---
+
+## 4. Repository layout
+
+```
+.
+├── .github/workflows/
+│   ├── ci.yml                    # GitHub-hosted, no AWS: tests, checkers, gitleaks, fmt/validate/test. Required check
+│   ├── terraform-plan.yml        # pull request → rl-ci-plan (OIDC) → masked plan comment
+│   ├── terraform-apply.yml       # push to main → plan (rl-ci-plan) → approval in lab → apply (rl-ci-apply)
+│   ├── codebuild-experiment.yml  # Phase 6 only: plan on the rl-ci-cb runner; deleted afterwards
+│   └── drift.yml                 # SHOULD: weekly refresh-only plan, opens an issue
+├── bootstrap/ci/                 # owner applies with tools/apply.py; the pipeline never touches it
+│   ├── oidc.tf                   # data source of the provider; roles rl-ci-plan, rl-ci-apply
+│   ├── policies.tf               # inline policies via jsonencode, shared deny statements
+│   ├── experiment.tf             # count on var.codebuild_experiment: connection, rl-ci-cb role, project, log group, webhook
+│   ├── variables.tf  outputs.tf  providers.tf  backend.hcl.example  terraform.tfvars.example
+│   ├── tests/ci.tftest.hcl       # mocked provider: exact sub, aud, denies, anchored patterns, no privileged mode
+│   └── verify.ps1                # reads IAM (and CodeBuild); policy simulator for every role
+├── infra/lab/                    # what the pipeline plans and applies (decision A2)
+├── tools/
+│   ├── apply.py                  # owner: bootstrap and break-glass
+│   ├── oidc_env.sh               # decision O3
+│   ├── install_terraform.sh  terraform.sha256  install_gitleaks.sh  gitleaks.sha256
+│   ├── mask.py                   # 12-digit numbers → <account-id>; used for every public text
+│   ├── plan_stats.py             # add/change/destroy counts from `terraform show -json`
+│   ├── pr_comment.py             # create or update the one plan comment (urllib, GITHUB_TOKEN)
+│   ├── drift_issue.py            # Phase 8: open or comment the one drift issue (urllib, GITHUB_TOKEN)
+│   ├── apply_record.py           # UTC time, commit, run ID, changed resources → job summary
+│   ├── check_workflows.py  check_repo.py  tf_check.sh
+│   ├── probe.ps1                 # probe 3: throwaway role + project + one build + clean-up
+│   └── build_minutes.py          # Phase 6: billed minutes of rl-ci-cb (read-only)
+├── docs/
+│   ├── adr/0001-ci-identity-oidc-vs-codebuild.md
+│   └── evidence/  ci-probe/  github-settings/  negative-tests/  policy-check/  no-aws-secrets/  apply-log.md
+├── .claude/settings.json  .claude/agents/public-repo-security.md
+└── .gitattributes (* text=auto eol=lf)  .gitignore  .terraform-version  CLAUDE.md  PLAN.md  README.md
+```
+
+---
+
+## 5. Roles
+
+All roles: path `/rl/ci/`, `max_session_duration = 3600`, every Allow carries `aws:RequestedRegion =
+eu-north-1` where the service is regional. `rl-ci-plan` and `rl-ci-apply` trust the OIDC provider
+(decision O2). `rl-ci-cb` trusts `codebuild.amazonaws.com` with `aws:SourceArn` = the ARN of its own
+project and `aws:SourceAccount`; the project ARN is built from the name, so there is no cycle.
+
+| Statements | `rl-ci-plan` | `rl-ci-apply` | `rl-ci-cb` |
+|---|---|---|---|
+| Trust | OIDC, `pull_request` + `ref:refs/heads/main` | OIDC, `environment:lab` | CodeBuild, own project |
+| State: `s3:ListBucket` with prefix `project45b/lab/`; `GetObject` on the lab state key; `Get/Put/DeleteObject` on its `.tflock` | yes | yes | yes |
+| State write: `PutObject` on the lab state key | no | yes | no |
+| `project45b/plans/*` | `PutObject` | `GetObject`, `DeleteObject` | no |
+| Read lab: SSM get, describe, list tags on `/rl/lab/*`; logs describe, list tags | yes | yes | yes |
+| Change lab: SSM put, delete, tag on `parameter/rl/lab/*`; logs create, delete, retention, tag on `/rl/lab/*` | no | yes | no |
+| Own log group `/aws/codebuild/rl-ci-cb`: `CreateLogStream`, `PutLogEvents`; connection: `codeconnections:GetConnection`, `GetConnectionToken` (absent with `pat`) | no | no | yes |
+| **Deny** every IAM action except `Get*`, `List*` on `role/rl/ci/*` and on the OIDC provider | yes | yes | yes |
+| **Deny** every changing CodeBuild action on `project/rl-ci-*` (this covers the webhook); every CodeConnections action except the two above | yes | yes | yes |
+| **Deny** delete and retention changes on `/aws/codebuild/rl-ci-*` | yes | yes | yes |
+| **Deny** any S3 action on `project45b/bootstrap-ci/*`; `s3:BypassGovernanceRetention` everywhere | yes | yes | yes |
+
+`verify.ps1` runs `simulate-principal-policy` for every pair of {changing action} × {resource of
+`bootstrap/ci`} and expects `explicitDeny`. For the lab actions it expects `allowed` on `rl-ci-apply`
+and `implicitDeny` on the other two. Its masked output is the acceptance evidence. A trust policy is
+not simulated: Phase 5 tests it with real runs.
+
+---
+
+## 6. Phases
+
+About seven hours: owner ≈ 2 h, Claude ≈ 5 h. Each phase ends with a checkpoint.
+
+### Phase 0 — Facts (done)
+- [x] Probes 1, 2 and 4 saved (masked) in `docs/evidence/ci-probe/01-…`, `02-…`, `04-…`.
+- [x] OIDC provider found and its history read from CloudTrail: `05-oidc-provider-appeared.txt`.
+- [x] `tools/probe.ps1` written for probe 3. It is ASCII-only and parses in PowerShell 5.1. A `-DryRun` with the read-only profile found no leftovers and printed the role, the trust (`aws:SourceArn` = the probe project), the log policy and the project. It runs in Phase 6.
+
+### Phase 1 — Repository and `ci` (Claude done; owner 15 min)
+- [x] Skeleton, `CLAUDE.md`, `README.md`, `.claude/settings.json`, the security agent; `git init` with the noreply identity.
+- [x] `tools/` with unit tests:
+  - `mask.py`, `plan_stats.py`, `check_workflows.py`, `check_repo.py`, `apply.py`, `tf_check.sh` and a hashed `requirements-ci.txt`;
+  - `install_terraform.sh` + `terraform.sha256`, from HashiCorp's SHA256SUMS, signature verified with key `C874 011F … 72D7 468F`;
+  - `install_gitleaks.sh` + `gitleaks.sha256`.
+- [x] `ci.yml`: `actions/checkout` v7.0.1 and `actions/setup-python` v7.1.0 pinned by SHA; tests, both checkers, gitleaks over the full history, Terraform checks.
+- [x] Security gate before creation, 2026-12-14: WARN, no BLOCK. Findings fixed, or recorded in section 1b.
+- [x] 2026-12-15: rules, checker and agent changed to variant C (`CLAUDE.md`, `check_workflows.py`). Second gate: WARN, no BLOCK. Fixed:
+  - in the checker: triggers, name ↔ file, reviewed action SHAs, artifacts, token and environment dumps, tracing, unmasked `terraform`/`aws` output, injection through `format()`/`github[...]`/`head_ref`, secrets as a whole, downloads in jobs with AWS access, the fork guard;
+  - in `ci`: the base-branch checker;
+  - in this plan: environment `lab` before the roles, plan file keys, fork test O-4 before any fork run is approved, Q4.
+- [x] Third pass on the checker after a re-review (WARN, no BLOCK):
+  - `runs-on` only as a literal label;
+  - no redirects to public sinks (job summary, outputs, stdout), and stderr goes with the output;
+  - `xtrace`, `SHELLOPTS`, `BASH_ENV` and `TF_LOG` are refused;
+  - in jobs with AWS access: no `pip`, `apt`, `gh`, `eval` or inline interpreters;
+  - scripts expand only a fixed allow-list of `${{ }}` values;
+  - checkout and setup-python options are limited;
+  - `terraform init -lockfile=readonly`; no `destroy`, `-auto-approve` or state surgery;
+  - `push` of `ci` and `terraform-apply` is limited to `main`;
+  - `.yml` only; duplicate YAML keys are refused.
+
+  Known limit, recorded in the checker's docstring: it is a text check against mistakes, not a sandbox.
+- [ ] Owner (or Claude on the owner's go-ahead): create the public repository `pdobesh/project45b` and push `main`. Then apply the settings of section 7, except environment `lab` and the secret (Phase 2): ruleset `main-protection` with the required check `ci`, the Actions settings and the security features.
+- Not verified yet: `install_terraform.sh` and `install_gitleaks.sh` on GitHub's runner. Both passed in WSL.
+
+**Checkpoint:** `ci` is green on a pull request. A scratch branch with an unpinned action, and one with a 12-digit number, make it fail.
+
+### Phase 2 — `bootstrap/ci`, OIDC part (Claude 45 min, owner 20 min)
+- Read the repository ID (`gh api repos/pdobesh/project45b --jq .id`) and the `sub` customization (`gh api repos/pdobesh/project45b/actions/oidc/customization/sub`). If the customization is not the default, stop and record it.
+- Q4: find out whether IAM accepts `token.actions.githubusercontent.com:job_workflow_ref` as a condition key. If it does, add it to both trust policies (`…/.github/workflows/terraform-apply.yml@refs/heads/main` and so on). If it does not, the owner decides whether to customise the `sub` claim to include `job_workflow_ref`.
+- Terraform as in sections 2 and 5 with `codebuild_experiment = "off"`. Run `terraform test` with a mocked provider, then `plan -lock=false` with `default`.
+- `check_repo.py`: providers only `hashicorp/aws` (lock files), modules only local paths. Provider code runs with the role during `plan`.
+- Owner, in this order:
+  1. Environment `lab`: required reviewer = owner, deployment branch `main` only, administrators cannot bypass. It comes first because GitHub creates a missing environment unprotected when a workflow names it.
+  2. `python tools/apply.py bootstrap/ci`.
+  3. `gh secret set ACCOUNT_ID` (from a prompt, not on the command line).
+- `verify.ps1` → `docs/evidence/policy-check/`.
+
+**Checkpoint:** two roles under `/rl/ci/` with the exact `sub` values (`aws iam get-role`, masked); `verify.ps1` all PASS.
+
+### Phase 3 — `infra/lab` and the plan workflow (45 min)
+- `infra/lab/` with `backend "s3" {}`; `tools/oidc_env.sh`, `tools/pr_comment.py`; `terraform-plan.yml`.
+- First pull request with a lab change. If `init` fails on `ListBucket`, record the prefix it lists (U8).
+- Until test O-4 (Phase 5) is saved, the owner approves **no** fork run at all. With approval required for all external contributors, no fork run can request a token before that.
+
+**Checkpoint:** the pull request shows `ci` and one masked plan comment. `gh run view --log` of the plan job contains no 12-digit number and no token.
+
+### Phase 4 — The apply workflow (45 min)
+- `terraform-apply.yml`, `tools/apply_record.py`. Merge the pull request of Phase 3; the owner approves in `lab`.
+- Second merge with no lab change in the plan → `apply` is skipped (decision C2).
+
+**Checkpoint:** the job summary holds the apply record; the three parameters and the log group exist; the plan file is gone from `plans/`.
+
+### Phase 5 — OIDC negative tests and evidence (30 min, no second account needed)
+- **Test O-1, wrong branch.** A scratch branch with a job that declares `environment: lab`. GitHub must refuse the deployment (branch policy), so no token with `environment:lab` exists. Save the run.
+- **Test O-2, wrong subject.** A scratch pull request whose job calls `tools/oidc_env.sh rl-ci-apply` without the environment. `AssumeRoleWithWebIdentity` must fail with `AccessDenied`. Save the masked error.
+- **Test O-3, plan role cannot apply.** In the same scratch pull request: `aws ssm put-parameter` on `/rl/lab/…` with `rl-ci-plan` must fail.
+- **Test O-4, fork (second account, owner).** A second account opens a pull request from a fork. Its job on `ubuntu-24.04` has `id-token: write` and only prints whether `ACTIONS_ID_TOKEN_REQUEST_URL` is set and whether `ACCOUNT_ID` is empty. GitHub's terms allow one machine account next to the personal one; check before creating it. The owner approves this reviewed run. Expected: no token, empty secret (Q2). The same fork pull request carries test C-1 if Phase 6 runs.
+- `gh secret list` (only `ACCOUNT_ID`) and `gh variable list` (empty) → `docs/evidence/no-aws-secrets/`.
+- Owner: screenshots of the settings in section 7 → `docs/evidence/github-settings/`.
+- Close the scratch pull requests and delete their branches. `ci` fails on them on purpose (`check_workflows.py`).
+
+**Checkpoint:** four saved negative results; nothing in AWS changed (CloudTrail shows only the denied calls).
+
+### Phase 6 — CodeBuild experiment (Claude 60 min, owner 45 min)
+1. **Gate.** Owner: `$env:AWS_PROFILE = "tf-admin"; .\tools\probe.ps1; Remove-Item Env:AWS_PROFILE` → `03-throwaway-build.txt`. If it fails with "Cannot have more than 0 builds in queue" (exit code 2): save the error, optionally open a support case under "Account and billing", skip to Phase 7, and record the result in the ADR.
+2. Owner: `codebuild_experiment = "pending"` → apply → console: Developer Tools → Connections → complete the handshake, with the GitHub App installed on **this repository only** → `codebuild_experiment = "connection"` → apply.
+   If `CreateConnection` is refused (U7): save the error. Then create a fine-grained token for this repository with Administration RW, Webhooks RW and Commit statuses RW. Import it with `aws codebuild import-source-credentials` from a prompt, never on the command line and never in Terraform. Set `codebuild_experiment = "pat"` and apply.
+3. Claude: `codebuild-experiment.yml` (`workflow_dispatch` and `pull_request`). It runs on `codebuild-rl-ci-cb-${{ github.run_id }}-${{ github.run_attempt }}`, gets the account ID from `aws sts get-caller-identity` with `::add-mask::` first, runs the masked lab plan into the job summary, and reports whether `CODEBUILD_BUILD_ID` is set, with `[ -n "${CODEBUILD_BUILD_ID:-}" ] && echo set` (U3). It never lists the environment: the checker refuses `env`. The job guard is `github.event_name != 'pull_request' || <fork guard>`, so the dispatch run is not skipped. Run it twice: dispatch and pull request.
+4. **Test C-1, foreign actor** (second account, owner). The second account of test O-4 opens a pull request from a fork. Its workflow, named `codebuild-experiment`, has one job that only prints, on `runs-on: codebuild-rl-ci-cb-…`.
+
+   Save the run waiting for approval and no build. Then the owner approves this reviewed, harmless run. Save:
+   - the webhook delivery with `sender.id` and CodeBuild's response;
+   - `list-builds-for-project` with no new build (U1, U2).
+
+   Cancel what still waits. A fork running in its own repository proves nothing, because its events never reach this webhook.
+5. **Test C-2, environment gate.** A dispatch run with a job in `environment: lab` on the `rl-ci-cb` label. While it waits for approval, save the deliveries and the unchanged build list. Then approve it and save `sender` of the queued event (U2).
+6. `tools/build_minutes.py` → billed minutes and price (Price List API).
+7. **Teardown.** Delete `codebuild-experiment.yml` through a pull request. Owner: `codebuild_experiment = "off"` → apply; uninstall the GitHub App in the GitHub settings, or delete the imported token. Claude checks with `aws codebuild list-projects`, `list-source-credentials` and `codeconnections list-connections`.
+
+**Checkpoint:** every U question of section 8 has an answer or a recorded "could not test". Nothing of the experiment is left in AWS or GitHub.
+
+### Phase 7 — ADR, README, understanding check (45 min)
+- ADR 0001, written as a comparison with the evidence of Phases 5–6:
+  - why OIDC;
+  - what the CodeBuild runner does differently and where it is weaker;
+  - what the account still allows around both (section 1b).
+- README: how it works, how to run, break-glass, evidence index, build minutes and cost, the answers to the understanding check (section 11).
+
+**Checkpoint:** every acceptance check of section 9 has its file.
+
+### Phase 8 — SHOULD (30 min)
+- `drift.yml`: weekly (`schedule`), `rl-ci-plan`. A scheduled run on `main` carries the `ref:refs/heads/main` subject. It runs `plan -refresh-only -detailed-exitcode` and puts the masked text into one issue through `tools/drift_issue.py` (a job with AWS access may not run `gh` or `actions/github-script`). `issues: write` only in that job.
+
+---
+
+## 7. GitHub settings (owner; saved as screenshots and as `gh api` output)
+
+- Fork pull requests: approval required for **all external contributors**.
+- Actions: GitHub-owned actions only, verified creators off, no patterns; require full-length commit SHA (`sha_pinning_required`); default `GITHUB_TOKEN` read-only and cannot approve pull requests.
+- Security: secret scanning and push protection on, Dependabot alerts on, private vulnerability reporting on; Wiki and Projects off.
+- No collaborators. The owner is the only account that can push or start a workflow without approval, so the owner is the only one who can get the `pull_request` subject from a branch.
+- Secrets: exactly one repository secret, `ACCOUNT_ID`. No variables.
+- `pull_request_target`: GitHub has no switch for it. A pull request that adds such a file does not run it before the merge, so the owner's review is the control. `check_workflows.py` (also in the base branch's version) is the guard against mistakes.
+- Optional: shorter retention for Actions logs and artifacts (the logs are public).
+- Environment `lab`: required reviewer = owner, deployment branches = `main` only, administrators cannot bypass.
+- Ruleset `main-protection`: pull request required, rebase merge only, no force push, no deletion, required check `ci`.
+- Webhooks: none, except the CodeBuild webhook during Phase 6.
+- Rule for the owner: **never approve a fork run whose diff touches `.github/workflows/`**, except the reviewed test run of Phase 6.
+
+---
+
+## 8. Open questions the session must answer
+
+| # | Question | How it is answered | If the answer is bad |
+|---|---|---|---|
+| Q1 | Does this repository use the `sub` format with numeric IDs? | Phase 2 (customization endpoint), first plan run | Use the format the claims show; record it |
+| Q2 | Does a fork's pull request get an ID token or the secret? | Phase 5, test O-4 (no fork run is approved before it) | If it gets a token, its `sub` is `…:pull_request`: remove that subject from `rl-ci-plan` at once and plan pull requests without AWS |
+| Q3 | Can a branch other than `main` get the `environment:lab` subject? | Phase 5, test O-1 | Delete `rl-ci-apply`'s trust at once; the environment rule is broken |
+| Q4 | Can the trust also pin the workflow file (`job_workflow_ref`)? | Phase 2 | Without it, any workflow on `main` that names `lab` gets the apply role after approval. The owner's review of workflow changes is then the control; the ADR says so |
+| U1 | Does `ACTOR_ACCOUNT_ID` filter workflow-job-queued events? | Phase 6, test C-1 (a) | The experiment role is read-only, so nothing is changed. Record it: that design would need another control |
+| U2 | Who is `sender` of a job queued after an approval (fork run, environment)? | Phase 6, tests C-1 and C-2 | If it is the approver, approving a fork run hands over the runner role. The rule in section 7 becomes the control, and the ADR says so |
+| U3 | Is `CODEBUILD_BUILD_ID` visible to workflow steps? | Phase 6, step 3 | Record it |
+| U4 | Do webhook deliveries appear under `repos/…/hooks` with the GitHub App link? | `gh api repos/pdobesh/project45b/hooks` in Phase 6 | Evidence comes from the App's delivery page (screenshot) and from the build list |
+| U6 | How long does a job that no runner takes wait before GitHub fails it? | Phase 6, test C-1 | Cancel by hand; note the time |
+| U7 | Is `CreateConnection` allowed on the Free plan? | Phase 6, step 2 | Token fallback, error saved |
+| U8 | Which prefix does the S3 backend list during `init`? | Phase 3, first `init` | Widen `s3:prefix` to exactly that value |
+
+---
+
+## 9. Acceptance checks and their proof
+
+| Check | Proof |
+|---|---|
+| A pull request shows `ci` and a masked plan comment | Phase 3; link in the README |
+| A merge waits for approval in `lab`, then applies the saved plan; the record is in the job summary | Phase 4; `apply_record.py` output, hash check in the job log |
+| No AWS credential in GitHub | `docs/evidence/no-aws-secrets/`: one secret, `ACCOUNT_ID`; no variables |
+| Negative tests saved | `docs/evidence/negative-tests/`: O-1 to O-4 (Phase 5), C-1 and C-2 (Phase 6) |
+| `rl-ci-apply` cannot change any resource of `bootstrap/ci/` | `docs/evidence/policy-check/` (`verify.ps1`) and `terraform test` |
+| Build minutes and cost of the experiment | README table from `tools/build_minutes.py` |
+| The experiment left nothing behind | Phase 6 teardown output |
+
+---
+
+## 10. Cost and build minutes
+
+GitHub-hosted minutes are free for public repositories. A CodeBuild runner starts in about one minute
+and bills per started minute. Per the brief, small compute has 100 free minutes a month. The
+per-minute price above that is read from the Price List API in Phase 6.
+
+| Activity | Builds | Minutes (estimate) |
+|---|---|---|
+| Probe 3 | 1 | 1 |
+| Experiment runs (dispatch, pull request, C-2) | 3 | 9 |
+| Test C-1 | 0 (that is the point) | 0 |
+| **Session** | | **≈ 10 of 100 free** |
+
+Everything else is free at this size: IAM, idle projects, CodeConnections, three standard SSM
+parameters, log groups with 7 days retention.
+
+---
+
+## 11. Understanding check — drafts
+
+1. **Why OIDC after all, and why still a CodeBuild runner?** Until November 2026 the Free plan's SCP
+   denied `iam:CreateOpenIDConnectProvider`; since 2026-12-14 it allows it (section 1c). OIDC binds
+   trust to claims that GitHub signs and AWS STS checks. The apply role answers only to a job of this
+   repository in environment `lab`. The CodeBuild runner is the pattern for accounts that still
+   forbid OIDC: the job moves into AWS and uses the project's role. This brief measures what that
+   costs in control.
+2. **A stranger's pull request points a workflow at the apply role or runner. What stops it?**
+   - OIDC: a fork's run gets no ID token and no secrets (test O-4). The apply role trusts only `environment:lab`, which allows `main` only and needs the owner's approval.
+   - CodeBuild: the approval for all external contributors, so no job is queued; the actor filter `^354404008$`, so the event is dropped (U1); the Actions policy and the SHA rule; the rule never to approve a fork run that touches workflows.
+   - The workflow-name filter and the `if:` guards do **not** stop it.
+3. **What can a job with a role reach?** The role, from every step after `oidc_env.sh` (OIDC) or from
+   every step through the container credentials (CodeBuild). The CodeBuild runner also reaches a
+   GitHub token with repository rights through the connection. So: only pinned first-party actions in
+   such jobs, and no third-party code in the apply job at all.
+4. **Why apply a saved plan?** The approver approves what was shown. A second plan could differ (new
+   commit, drift, changed data source). The hash in the job output ties the applied file to the
+   reviewed one.
+5. **Where is the CodeBuild runner weaker than OIDC bound to an environment?**
+   - No filter binds the runner to a branch or an environment. Anyone who can push a branch as the owner can run code with the runner's role, and only GitHub enforces the environment gate.
+   - Label overrides cannot be switched off.
+   - One account-wide GitHub link replaces a short-lived, per-job token.
+   - The answers to U1 and U2 decide how much of this is theory.
+
+---
+
+## 12. Risks
+
+| Risk | Mitigation |
+|---|---|
+| The OIDC provider belongs to `projekt41/bootstrap`; destroying that root, or changing the provider's audience, breaks this pipeline | Fails closed: no role can be assumed, nothing changes. The data source makes `bootstrap/ci` plans fail loudly. Note in both READMEs. Long term: move the provider into a shared root (owner's decision) |
+| A branch of this repository runs code with `rl-ci-plan` (`pull_request` subject) | Owner is the only pusher. The role reads the lab and writes only the lock and `plans/`. Decision S3 stops a swapped plan file |
+| Account ID leaks into a public log or comment | Decision S2. GitHub masks only the exact value, so `mask.py` stays necessary. `check_repo.py`; the Phase 3 checkpoint greps the public log |
+| A pull request changes `check_workflows.py` to let a bad workflow through | `ci` also runs the base branch's checker; the owner reviews every merge |
+| A pull request adds a provider or a module that runs code with `rl-ci-plan` | `check_repo.py` allows only `hashicorp/aws` and local modules (Phase 2); lock files with hashes |
+| Owner approves a malicious fork run | Fork runs get no token (Q2, test O-4). No fork run is approved before that test. Rule in section 7 for the CodeBuild experiment |
+| The experiment's GitHub link (App or token with Administration rights) stays behind | Teardown in Phase 6; the security agent checks CodeConnections and source credentials (section E) |
+| Zero build quota on a new account | Probe 3 gates only Phase 6 |
+| Stale saved plan after a long wait for approval | Terraform refuses it; run the workflow again |
+| The pipeline edits its own trust | Explicit denies in section 5, proven by `verify.ps1`; both roles cannot read the `bootstrap/ci` state |
+| Another identity changes `bootstrap/ci` around the denies (section 1b) | The owner restricts or retires the long-lived keys of the earlier project; the security agent reports such identities until then; ADR 0001 names it |
+| Free plan ends 2027-05-09 | Nothing here costs money when idle. The owner's exit is `terraform destroy` in `infra/lab`, then in `bootstrap/ci` |
+
+---
+
+## 13. Out of scope
+- Agent packaging and live evaluation jobs (`rl-ci-agent`, Briefs 7 and 10).
+- For the runners: a VPC and reserved fleets.
+- Real lab infrastructure (EC2, k3s) from Briefs 1–4.
+- Moving the OIDC provider out of `projekt41`.

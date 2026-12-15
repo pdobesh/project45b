@@ -1,0 +1,4 @@
+# Dependencies of the ci job and of local tests. Compile with (from the repository root):
+#   pip-compile --generate-hashes --strip-extras --no-emit-index-url --output-file tools/requirements-ci.txt tools/requirements-ci.in
+pyyaml
+pytest

@@ -1,0 +1,68 @@
+name: ci
+
+# The only required check. GitHub-hosted runner, no AWS access of any kind (CLAUDE.md, "CI rules"):
+# unit tests of tools/, workflow and repository rules, static Terraform checks with a mocked provider.
+# AWS access exists only in the OIDC jobs of terraform-plan, terraform-apply and drift, and on the
+# CodeBuild runner of codebuild-experiment (PLAN.md, Phase 6).
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # gitleaks scans the whole history, not only the last commit
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: Install test dependencies (pinned, with hashes)
+        run: python -m pip install --require-hashes --no-deps -r tools/requirements-ci.txt
+
+      - name: Unit tests of tools/
+        run: python -m pytest -q tools/tests
+
+      - name: Workflow rules
+        run: python tools/check_workflows.py
+
+      # A pull request can change the checker as well as the workflows. On pull requests the checker of
+      # the base branch judges the new workflows too, so a rule change has to be merged first, on its own.
+      - name: Workflow rules, checker of the base branch
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git show "origin/${BASE_REF}:tools/check_workflows.py" > "$RUNNER_TEMP/check_workflows_base.py"
+          python "$RUNNER_TEMP/check_workflows_base.py" .github/workflows/*
+
+      - name: Repository rules (no account ID, no secrets, no state)
+        run: python tools/check_repo.py
+
+      - name: Install gitleaks (version and SHA-256 pinned)
+        run: bash tools/install_gitleaks.sh
+
+      # --redact: a finding never prints the value into this public log.
+      - name: gitleaks (full history)
+        run: gitleaks git --redact --no-banner --exit-code 1 .
+
+      - name: Install Terraform (version and SHA-256 pinned)
+        run: bash tools/install_terraform.sh
+
+      - name: Terraform fmt, validate, test (no backend, no AWS)
+        run: bash tools/tf_check.sh

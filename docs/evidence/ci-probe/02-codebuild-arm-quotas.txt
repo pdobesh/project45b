@@ -1,0 +1,12 @@
+# Probe: aws service-quotas list-service-quotas --service-code codebuild --region eu-north-1 --query "Quotas[?contains(QuotaName,'ARM')].[QuotaName,Value]" --output table
+# Run: 2026-12-14T16:38:08Z by arn:aws:iam::<account-id>:user/claude-ro
+
+---------------------------------------------------------------------
+|                         ListServiceQuotas                         |
++-----------------------------------------------------------+-------+
+|  Concurrently running builds for ARM/Large environment    |  15.0 |
+|  Concurrently running builds for ARM/2XLarge environment  |  0.0  |
+|  Concurrently running builds for ARM/XLarge environment   |  0.0  |
+|  Concurrently running builds for ARM/Medium environment   |  15.0 |
+|  Concurrently running builds for ARM/Small environment    |  15.0 |
++-----------------------------------------------------------+-------+

@@ -1,0 +1,40 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(terraform apply:*)",
+      "Bash(terraform destroy:*)",
+      "Bash(terraform import:*)",
+      "Bash(terraform state rm:*)",
+      "Bash(terraform state mv:*)",
+      "Bash(terraform state push:*)",
+      "Bash(terraform taint:*)",
+      "Bash(*terraform* apply*)",
+      "Bash(*terraform* destroy*)",
+      "Bash(*terraform* import*)",
+      "Bash(*terraform* state push*)",
+      "Bash(*tf-admin*)",
+      "Bash(*apply.py*)",
+      "Bash(*import-source-credentials*)",
+      "Bash(*create-access-key*)",
+      "Bash(*gh secret set*)",
+      "Bash(*gh variable set*)",
+      "PowerShell(terraform apply:*)",
+      "PowerShell(terraform destroy:*)",
+      "PowerShell(terraform import:*)",
+      "PowerShell(terraform state rm:*)",
+      "PowerShell(terraform state mv:*)",
+      "PowerShell(terraform state push:*)",
+      "PowerShell(terraform taint:*)",
+      "PowerShell(*terraform* apply*)",
+      "PowerShell(*terraform* destroy*)",
+      "PowerShell(*terraform* import*)",
+      "PowerShell(*terraform* state push*)",
+      "PowerShell(*tf-admin*)",
+      "PowerShell(*apply.py*)",
+      "PowerShell(*import-source-credentials*)",
+      "PowerShell(*create-access-key*)",
+      "PowerShell(*gh secret set*)",
+      "PowerShell(*gh variable set*)"
+    ]
+  }
+}

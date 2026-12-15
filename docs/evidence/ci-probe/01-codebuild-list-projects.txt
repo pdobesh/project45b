@@ -1,0 +1,6 @@
+# Probe: aws codebuild list-projects --region eu-north-1
+# Run: 2026-12-14T16:38:08Z by arn:aws:iam::<account-id>:user/claude-ro
+
+{
+    "projects": []
+}

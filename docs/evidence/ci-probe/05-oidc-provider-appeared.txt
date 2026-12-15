@@ -1,0 +1,14 @@
+# Probe 5: can this account have an IAM OIDC provider? (the premise of Brief 5b)
+# Run: 2026-12-14T17:18:09Z by the read-only profile default
+
+Account plan: FREE, ACTIVE, expires 2027-05-09T09:57:33.748000+00:00
+OIDC providers now: 1
+  url token.actions.githubusercontent.com, audience sts.amazonaws.com, created 2026-12-14T16:56:18.587000+00:00
+  used by roles gha-plan, gha-apply, gha-cleanup (projekt41), created the same second
+
+CloudTrail, iam:CreateOpenIDConnectProvider:
+  2026-12-14T16:56:18Z  caller=tf-admin  result=success
+  2026-11-11T14:34:09Z  caller=tf-admin  result=AccessDenied (explicit deny)
+
+Reading: on 2026-11-11 the Free plan SCP denied the call explicitly; on 2026-12-14 the same caller
+succeeded while the account is still on the Free plan. The SCP no longer blocks OIDC providers.

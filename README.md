@@ -1,0 +1,64 @@
+# project45b — Terraform in GitHub Actions: OIDC roles and a CodeBuild runner experiment
+
+`terraform plan` and `terraform apply` run in GitHub Actions on GitHub-hosted runners. Each job assumes
+an IAM role through the account's GitHub OIDC provider. The apply role trusts only jobs in the protected
+environment `lab`, which accepts `main` only and needs the owner's approval. GitHub holds no AWS
+credential.
+
+The brief behind this repository ("Brief 5b") was written for an account that could not have an OIDC
+provider. It moved the job into AWS instead, onto a single-use runner hosted by AWS CodeBuild. The Free
+plan's service control policy denied OIDC until November 2026; since 2026-12-14 the account has a
+provider. So this repository does both (PLAN.md, variant C):
+- OIDC is the main path;
+- one CodeBuild runner project, `rl-ci-cb`, is a short experiment with the brief's negative tests;
+- the experiment is removed when the tests are done.
+
+The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phases 0–1 prepared; the repository is
+not created yet.
+
+| Path | What |
+|---|---|
+| `.github/workflows/ci.yml` | The only required check. GitHub-hosted, no AWS: unit tests, workflow and repository rules, gitleaks, `terraform fmt`/`validate`/`test` |
+| `bootstrap/ci/` | *(Phase 2)* The roles `rl-ci-plan` and `rl-ci-apply`. *(Phase 6)* The experiment's runner project, webhook and GitHub link. Applied by the owner with `tools/apply.py`, never by the pipeline |
+| `infra/lab/` | *(Phase 3)* What the pipeline plans and applies |
+| `tools/` | `apply.py` (owner and break-glass), `mask.py`, the CI checkers, the Terraform and gitleaks installers, `probe.ps1` (gate of the experiment) |
+| `docs/evidence/` | Probe outputs, GitHub settings, negative tests, policy check |
+
+## Local checks
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install --require-hashes -r tools/requirements-ci.txt
+.venv\Scripts\python -m pytest tools/tests
+.venv\Scripts\python tools/check_workflows.py
+.venv\Scripts\python tools/check_repo.py
+```
+
+## Apply from the owner's machine
+
+`tools/apply.py` is the only way `bootstrap/ci` changes, and the break-glass path for `infra/lab`.
+It plans to a file, shows it, asks you to type the root's name, applies exactly that file and
+appends a masked record to `docs/evidence/apply-log.md`.
+
+```powershell
+$env:AWS_PROFILE = "tf-admin"
+python tools/apply.py bootstrap/ci
+python tools/apply.py infra/lab --break-glass "pipeline down: <why>"
+Remove-Item Env:AWS_PROFILE
+```
+
+## Probe 3 (owner, once, before the CodeBuild experiment)
+
+```powershell
+$env:AWS_PROFILE = "tf-admin"
+.\tools\probe.ps1          # one throwaway build; writes docs\evidence\ci-probe\03-throwaway-build.txt
+Remove-Item Env:AWS_PROFILE
+```
+
+Exit code 2 means "Cannot have more than 0 builds in queue": the account has no build quota yet. The
+experiment is then skipped and the result recorded. `.\tools\probe.ps1 -DryRun` shows what it would
+create, with any profile; `-CleanupOnly` removes leftovers of an interrupted run.
+
+## Build minutes and cost
+
+*(Phase 6: per build, from `tools/build_minutes.py`.)*
