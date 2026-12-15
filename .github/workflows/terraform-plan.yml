@@ -1,0 +1,111 @@
+name: terraform-plan
+
+# Plans infra/lab for a pull request and posts the masked plan as one comment (PLAN.md, Phase 3).
+# The job assumes rl-ci-plan through OIDC (tools/oidc_env.sh). That role can read the lab and its
+# state and take the state lock; it cannot change the lab. Pull requests from forks are skipped:
+# they would get no ID token and no secrets anyway. The plan file stays on the runner and is lost
+# with it: plans of pull requests are never applied (PLAN.md decision S3).
+
+on:
+  pull_request:
+    paths:
+      - infra/lab/**
+      - tools/oidc_env.sh
+      - tools/pr_comment.py
+      - tools/plan_stats.py
+      - tools/mask.py
+      - tools/install_terraform.sh
+      - tools/terraform.sha256
+      - .terraform-version
+      - .github/workflows/terraform-plan.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: plan (infra/lab)
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      # Before the role is assumed: the download runs without AWS credentials.
+      - name: Install Terraform (version and SHA-256 pinned)
+        run: bash tools/install_terraform.sh
+
+      - name: Assume rl-ci-plan (OIDC)
+        env:
+          ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}
+        run: bash tools/oidc_env.sh rl-ci-plan
+
+      # Terraform output goes to a file, never straight to the log. The exit codes go to step outputs,
+      # so the comment can report a failure too.
+      - name: terraform init
+        id: init
+        env:
+          ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}
+        run: |
+          set +e
+          terraform -chdir=infra/lab init -input=false -no-color -lockfile=readonly \
+            -backend-config="bucket=tfstate-${ACCOUNT_ID}-eu-north-1" > "$RUNNER_TEMP/tf.log" 2>&1
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: terraform plan
+        id: plan
+        if: steps.init.outputs.code == '0'
+        run: |
+          set +e
+          terraform -chdir=infra/lab plan -input=false -no-color -lock-timeout=120s \
+            -detailed-exitcode -out=tfplan >> "$RUNNER_TEMP/tf.log" 2>&1
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      # The JSON form of a plan holds every value, sensitive ones included: plan_stats.py reads it and
+      # prints only counts, resource types and a cost note.
+      - name: Plan summary (counts, types and cost)
+        if: steps.plan.outputs.code == '0' || steps.plan.outputs.code == '2'
+        run: |
+          set -o pipefail
+          terraform -chdir=infra/lab show -json tfplan 2>> "$RUNNER_TEMP/tf.log" \
+            | python tools/plan_stats.py > "$RUNNER_TEMP/stats.json"
+
+      - name: Output of init and plan (masked)
+        if: ${{ !cancelled() && steps.init.conclusion == 'success' }}
+        run: python tools/mask.py "$RUNNER_TEMP/tf.log"
+
+      - name: Plan comment (masked)
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          INIT_CODE: ${{ steps.init.outputs.code }}
+          PLAN_CODE: ${{ steps.plan.outputs.code }}
+        run: >-
+          python tools/pr_comment.py --pr "$PR_NUMBER" --init-code "$INIT_CODE" --plan-code "$PLAN_CODE"
+          --log "$RUNNER_TEMP/tf.log" --stats "$RUNNER_TEMP/stats.json"
+
+      - name: Result
+        env:
+          INIT_CODE: ${{ steps.init.outputs.code }}
+          PLAN_CODE: ${{ steps.plan.outputs.code }}
+        run: |
+          if [ "$PLAN_CODE" != 0 ] && [ "$PLAN_CODE" != 2 ]; then
+            echo "init or plan failed (init: ${INIT_CODE:-did not run}, plan: ${PLAN_CODE:-did not run}): see the plan comment"
+            exit 1
+          fi

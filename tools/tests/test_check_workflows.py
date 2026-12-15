@@ -331,6 +331,44 @@ def test_showing_files_in_aws_jobs(script, ok):
     assert (check(text) == []) is ok, check(text)
 
 
+PR_COMMENT_STEP = ('          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n'
+                   '        run: python tools/pr_comment.py "$PR" plan.txt\n')
+
+
+@pytest.mark.parametrize("new, ok", [
+    (PR_COMMENT_STEP, True),
+    (PR_COMMENT_STEP.replace("python tools/pr_comment.py", "python3 tools/drift_issue.py"), True),
+    (PR_COMMENT_STEP.replace("secrets.GITHUB_TOKEN", "github.token"), True),
+    (PR_COMMENT_STEP.replace("python tools/pr_comment.py", "python tools/mask.py"), False),
+    (PR_COMMENT_STEP.replace('plan.txt\n', 'plan.txt; echo done\n'), False),
+    (PR_COMMENT_STEP.replace('plan.txt\n', 'plan.txt | python tools/mask.py\n'), False),
+    (PR_COMMENT_STEP.replace("run: python", "run: |\n          echo hi\n          python"), False),
+    (PR_COMMENT_STEP.replace("secrets.GITHUB_TOKEN", "github.token").replace(
+        "python tools/pr_comment.py", "terraform -chdir=infra/lab plan > p.log 2>&1 #"), False),
+])
+def test_github_token_only_for_the_comment_step_in_aws_jobs(new, ok):
+    assert PR_COMMENT_STEP in GOOD_PLAN
+    problems = check(GOOD_PLAN.replace(PR_COMMENT_STEP, new))
+    assert (problems == []) is ok, problems
+    if not ok:
+        assert any("the GitHub token goes only to" in p for p in problems), problems
+
+
+@pytest.mark.parametrize("job_env", [
+    "    env:\n      ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}\n",
+    "    env:\n      T: ${{ github.token }}\n",
+])
+def test_no_secrets_in_the_env_of_an_aws_job(job_env):
+    text = GOOD_PLAN.replace("    timeout-minutes: 15\n", "    timeout-minutes: 15\n" + job_env, 1)
+    assert text != GOOD_PLAN
+    assert any("not into the job's `env:`" in p for p in check(text))
+
+
+def test_secrets_in_the_env_of_a_job_without_aws_stay_allowed():
+    text = GOOD_CI.replace("    timeout-minutes: 10\n", "    timeout-minutes: 10\n    env:\n      T: ${{ github.token }}\n")
+    assert check(text) == []
+
+
 def test_runs_on_from_a_matrix_is_refused():
     text = GOOD_EXPERIMENT.replace(f"runs-on: {CB_LABEL}",
                                    "strategy:\n      matrix:\n        r: [x]\n    runs-on: ${{ matrix.r }}")

@@ -1,0 +1,4 @@
+# Copy to backend.hcl (gitignored) and replace <account-id>. Used by tools/apply.py (break-glass only).
+# The key, region and lock settings are fixed in providers.tf; CI passes the bucket from the secret
+# ACCOUNT_ID.
+bucket = "tfstate-<account-id>-eu-north-1"

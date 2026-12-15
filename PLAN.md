@@ -7,11 +7,11 @@ the same plan on a single-use runner hosted by AWS CodeBuild. That is the patter
 written for: accounts that cannot have an OIDC provider. The experiment includes the negative tests
 of the brief, and it is removed again when they are done.
 
-Status: Phase 0–1 prepared locally; variant C chosen by the owner on 2026-12-15 (section 1c).
-Next: the owner creates the repository (Phase 1), then Phase 2.
+Status: Phases 0–2 done (2026-12-15); variant C chosen by the owner on 2026-12-15 (section 1c).
+Next: Phase 3, the plan workflow.
 Working folder: `C:\pokusy\project45b`.
-Repository: not created yet. Planned: `pdobesh/project45b`, **public**. On the GitHub free plan,
-environment protection rules need a public repository.
+Repository: `pdobesh/project45b`, **public**. On the GitHub free plan, environment protection rules
+need a public repository.
 
 Plan written 2026-12-14, changed to variant C on 2026-12-15. Facts marked *(checked)* were read with
 the read-only profile `default` (`claude-ro`), with `gh`, and from the AWS and Terraform provider
@@ -192,7 +192,7 @@ Phases 0–1 survive unchanged: `ci.yml`, the checkers, `mask.py`, `apply.py`, t
 ├── infra/lab/                    # what the pipeline plans and applies (decision A2)
 ├── tools/
 │   ├── apply.py                  # owner: bootstrap and break-glass
-│   ├── oidc_env.sh               # decision O3
+│   ├── oidc_env.sh               # decision O3; also prints the token's claim names and trust-relevant values (Q4)
 │   ├── install_terraform.sh  terraform.sha256  install_gitleaks.sh  gitleaks.sha256
 │   ├── mask.py                   # 12-digit numbers → <account-id>; used for every public text
 │   ├── plan_stats.py             # add/change/destroy counts from `terraform show -json`
@@ -314,6 +314,31 @@ Progress (2026-12-15, branch `phase-2-bootstrap-ci`):
 - Q4: a one-off step in that run prints the claim names of the ID token and the value of `job_workflow_ref` only (decoded by a reviewed `tools/` script, never the token). Then decide the extra trust pin in `bootstrap/ci`.
 - Until test O-4 (Phase 5) is saved, the owner approves **no** fork run at all. With approval required for all external contributors, no fork run can request a token before that.
 
+Progress (2026-12-15, branch `phase-3-plan-workflow`):
+- [x] `infra/lab`:
+  - three `String`/`Standard` parameters under `/rl/lab/demo/` (`insecure_value`, so the plan comment shows changes) and the log group `/rl/lab/demo` with 7 days retention;
+  - the backend block fixes everything except the bucket;
+  - `tests/lab.tftest.hcl` (3 runs) fails when a name leaves `/rl/lab/`.
+  - `plan -lock=false` with `default`: 4 to add.
+  - tflint clean; trivy clean after one recorded exception: AWS-0017, no customer-managed KMS key for an empty demo group.
+- [x] `tools/oidc_env.sh` (decision O3).
+  - It sends the request token as a header through stdin and never prints the ID token, only `::add-mask::`.
+  - It prints, masked, the claim names and the values that the trust checks. That is the evidence for Q4 on every run, so no extra step is needed.
+  - It refuses static AWS credentials or a profile in the job.
+  - It checks the role once with `sts get-caller-identity` before it writes `$GITHUB_ENV`.
+  - 13 tests with a fake `curl` and `aws`, Linux only (`ci`, WSL).
+- [x] `tools/pr_comment.py`: one comment per pull request, found by a marker. It updates only a comment of `github-actions[bot]` and masks the whole body again before sending. `tools/plan_stats.py` now has a command line: counts, resource types and a cost note, never values.
+- [x] `terraform-plan.yml`:
+  - `pull_request` with a `paths` filter and the fork guard;
+  - Terraform installed before the role is assumed;
+  - init and plan output to a file, the exit codes to step outputs;
+  - a comment also when init or plan fails;
+  - the job fails afterwards.
+- [x] `check_workflows.py`, tightened: in a job with AWS access, secrets only in a step's `env:`, and the GitHub token only in a step whose one command is `pr_comment.py` or `drift_issue.py`. The base branch's checker accepts the new workflow too.
+- [x] U8, from the Terraform 1.17.0 source (`internal/backend/remote-state/s3`):
+  - `Workspaces()` lists `<workspace_key_prefix>/`. With the default `env:`, an `AccessDenied` is swallowed and only `default` is returned. `workspace_key_prefix = "project45b/lab/env:"` keeps the listing allowed and CloudTrail free of denied calls.
+  - The state is read with `HeadObject` and then `GetObject`. Only `NotFound` and `NoSuchKey` mean "no state yet"; a 403 is an error. Whether S3 answers 403 for the missing lab state (`ListBucket` only with an `s3:prefix` condition) is open until the first run.
+
 **Checkpoint:** the pull request shows `ci` and one masked plan comment. `gh run view --log` of the plan job contains no 12-digit number and no token.
 
 ### Phase 4 — The apply workflow (45 min)
@@ -395,7 +420,7 @@ Progress (2026-12-15, branch `phase-2-bootstrap-ci`):
 | U4 | Do webhook deliveries appear under `repos/…/hooks` with the GitHub App link? | `gh api repos/pdobesh/project45b/hooks` in Phase 6 | Evidence comes from the App's delivery page (screenshot) and from the build list |
 | U6 | How long does a job that no runner takes wait before GitHub fails it? | Phase 6, test C-1 | Cancel by hand; note the time |
 | U7 | Is `CreateConnection` allowed on the Free plan? | Phase 6, step 2 | Token fallback, error saved |
-| U8 | Which prefix does the S3 backend list during `init`, and what does `GetObject` of the not yet existing lab state return when `ListBucket` has a prefix condition? | Phase 3, first `init` and plan | Listing: set `workspace_key_prefix = "project45b/lab/env:"` in the lab backend, so every listed prefix stays under `project45b/lab/`. A 403 instead of 404 on the missing state: record it, then decide between a `Null` condition on `s3:prefix` and creating the state with the first owner apply |
+| U8 | Which prefix does the S3 backend list during `init`, and what does `GetObject` of the not yet existing lab state return when `ListBucket` has a prefix condition? | Phase 3, first `init` and plan. The listing is answered from the source: `<workspace_key_prefix>/`, now `project45b/lab/env:/`. The read uses `HeadObject`; the first run shows 403 or 404 | Listing: set `workspace_key_prefix = "project45b/lab/env:"` in the lab backend, so every listed prefix stays under `project45b/lab/`. A 403 instead of 404 on the missing state: record it, then decide between a `Null` condition on `s3:prefix` and creating the state with the first owner apply |
 
 ---
 
