@@ -6,6 +6,6 @@ output "roles" {
 }
 
 output "trusted_claims" {
-  description = "Claims each role requires besides aud = sts.amazonaws.com."
-  value       = local.trusted_claims
+  description = "Per role and trust statement: the claims it requires besides aud = sts.amazonaws.com."
+  value       = local.trust
 }

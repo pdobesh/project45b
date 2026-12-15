@@ -13,8 +13,9 @@ provider. So this repository does both (PLAN.md, variant C):
 - one CodeBuild runner project, `rl-ci-cb`, is a short experiment with the brief's negative tests;
 - the experiment is removed when the tests are done.
 
-The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phases 0–2 done; Phase 3 (the plan
-workflow) in progress.
+The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phases 0–3 done: pull requests get a
+masked plan comment ([first run](docs/evidence/ci-runs/2026-12-15-first-plan-run.md)). Next: Phase 4,
+the apply workflow.
 
 | Path | What |
 |---|---|

@@ -23,49 +23,63 @@ run "trust_policies_require_exact_claims" {
 
   assert {
     condition = (
-      jsondecode(aws_iam_role.ci["rl-ci-apply"].assume_role_policy).Statement[0].Condition.StringEquals
+      { for s in jsondecode(aws_iam_role.ci["rl-ci-apply"].assume_role_policy).Statement : s.Sid => s.Condition.StringEquals }
       == {
-        "token.actions.githubusercontent.com:aud"      = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub"      = ["repo:pdobesh@354404008/project45b@1497788619:environment:lab"]
-        "token.actions.githubusercontent.com:workflow" = ["terraform-apply"]
-        "token.actions.githubusercontent.com:ref"      = ["refs/heads/main"]
+        LabEnvironment = {
+          "token.actions.githubusercontent.com:aud"              = "sts.amazonaws.com"
+          "token.actions.githubusercontent.com:sub"              = ["repo:pdobesh@354404008/project45b@1497788619:environment:lab"]
+          "token.actions.githubusercontent.com:job_workflow_ref" = ["pdobesh/project45b/.github/workflows/terraform-apply.yml@refs/heads/main"]
+          "token.actions.githubusercontent.com:ref"              = ["refs/heads/main"]
+        }
       }
     )
-    error_message = "rl-ci-apply must trust only environment lab, workflow terraform-apply, on main."
+    error_message = "rl-ci-apply must trust only environment lab, in terraform-apply.yml on main."
   }
 
   assert {
     condition = (
-      jsondecode(aws_iam_role.ci["rl-ci-plan"].assume_role_policy).Statement[0].Condition.StringEquals
+      { for s in jsondecode(aws_iam_role.ci["rl-ci-plan"].assume_role_policy).Statement : s.Sid => s.Condition.StringEquals }
       == {
-        "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub" = [
-          "repo:pdobesh@354404008/project45b@1497788619:pull_request",
-          "repo:pdobesh@354404008/project45b@1497788619:ref:refs/heads/main",
-        ]
-        "token.actions.githubusercontent.com:workflow" = ["terraform-plan", "terraform-apply", "drift"]
+        PullRequest = {
+          "token.actions.githubusercontent.com:aud"      = "sts.amazonaws.com"
+          "token.actions.githubusercontent.com:sub"      = ["repo:pdobesh@354404008/project45b@1497788619:pull_request"]
+          "token.actions.githubusercontent.com:workflow" = ["terraform-plan"]
+        }
+        Main = {
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+          "token.actions.githubusercontent.com:sub" = ["repo:pdobesh@354404008/project45b@1497788619:ref:refs/heads/main"]
+          "token.actions.githubusercontent.com:job_workflow_ref" = [
+            "pdobesh/project45b/.github/workflows/terraform-apply.yml@refs/heads/main",
+            "pdobesh/project45b/.github/workflows/drift.yml@refs/heads/main",
+          ]
+        }
       }
     )
-    error_message = "rl-ci-plan must trust only pull requests and main of this repository, in the three workflows."
-  }
-
-  assert {
-    condition = alltrue([
-      for policy in [aws_iam_role.ci["rl-ci-plan"].assume_role_policy, aws_iam_role.ci["rl-ci-apply"].assume_role_policy] :
-      length(jsondecode(policy).Statement) == 1
-      && jsondecode(policy).Statement[0].Effect == "Allow"
-      && jsondecode(policy).Statement[0].Action == "sts:AssumeRoleWithWebIdentity"
-      && jsondecode(policy).Statement[0].Principal == { Federated = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
-      && keys(jsondecode(policy).Statement[0].Condition) == ["StringEquals"]
-    ])
-    error_message = "Each role has one statement: web identity from the GitHub provider, StringEquals only."
+    error_message = "rl-ci-plan must trust pull requests in terraform-plan only, and main in terraform-apply.yml and drift.yml only."
   }
 
   assert {
     condition = alltrue(flatten([
       for policy in [aws_iam_role.ci["rl-ci-plan"].assume_role_policy, aws_iam_role.ci["rl-ci-apply"].assume_role_policy] : [
-        for values in values(jsondecode(policy).Statement[0].Condition.StringEquals) : [
-          for value in flatten([values]) : !strcontains(value, "*") && !strcontains(value, "?")
+        for s in jsondecode(policy).Statement :
+        s.Effect == "Allow"
+        && s.Action == "sts:AssumeRoleWithWebIdentity"
+        && s.Principal == { Federated = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
+        && keys(s.Condition) == ["StringEquals"]
+        && s.Condition.StringEquals["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"
+        && length(s.Condition.StringEquals["token.actions.githubusercontent.com:sub"]) == 1
+      ]
+    ]))
+    error_message = "Every statement: web identity from the GitHub provider, StringEquals only, aud pinned, exactly one subject."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for policy in [aws_iam_role.ci["rl-ci-plan"].assume_role_policy, aws_iam_role.ci["rl-ci-apply"].assume_role_policy] : [
+        for s in jsondecode(policy).Statement : [
+          for values in values(s.Condition.StringEquals) : [
+            for value in flatten([values]) : !strcontains(value, "*") && !strcontains(value, "?")
+          ]
         ]
       ]
     ]))
