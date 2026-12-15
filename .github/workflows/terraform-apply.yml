@@ -1,0 +1,279 @@
+name: terraform-apply
+
+# Applies infra/lab after a merge to main (PLAN.md, Phase 4; decisions S1, S3, C1, C2).
+#
+# Job plan assumes rl-ci-plan, plans main and, if there are changes, uploads the plan file to the
+# state bucket under project45b/plans/. Its S3 key and SHA-256 become job outputs, and the masked
+# plan goes to the job summary. With no changes, job apply is skipped and no approval is asked.
+#
+# Job apply runs in environment lab: it starts only after the owner's approval and only on main. It
+# assumes rl-ci-apply, downloads the plan file, checks its SHA-256 and applies exactly that file. It
+# never plans again. Then it deletes the plan file and writes the apply record to the job summary.
+#
+# Plan files never become GitHub artifacts: those of a public repository can be downloaded by anyone
+# signed in. The trust of both roles accepts only this file on refs/heads/main (job_workflow_ref,
+# decision O2), so it must stay a plain workflow: no workflow_call.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time, never cancelled: a newer run waits until the older one is applied or rejected.
+concurrency:
+  group: terraform-apply
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: plan (infra/lab)
+    # A dispatch from another branch would be refused by the trust anyway; this skips it cleanly.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      changes: ${{ steps.upload.outputs.changes }}
+      plan_key: ${{ steps.upload.outputs.key }}
+      plan_sha256: ${{ steps.upload.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      # Before the role is assumed: the download runs without AWS credentials.
+      - name: Install Terraform (version and SHA-256 pinned)
+        run: bash tools/install_terraform.sh
+
+      - name: Assume rl-ci-plan (OIDC)
+        env:
+          ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}
+        run: bash tools/oidc_env.sh rl-ci-plan
+
+      # Terraform output goes to a file, never straight to the log. The exit codes go to step outputs.
+      - name: terraform init
+        id: init
+        env:
+          ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}
+        run: |
+          set +e
+          terraform -chdir=infra/lab init -input=false -no-color -lockfile=readonly \
+            -backend-config="bucket=tfstate-${ACCOUNT_ID}-eu-north-1" > "$RUNNER_TEMP/tf.log" 2>&1
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: terraform plan
+        id: plan
+        if: steps.init.outputs.code == '0'
+        run: |
+          set +e
+          terraform -chdir=infra/lab plan -input=false -no-color -lock-timeout=120s \
+            -detailed-exitcode -out=tfplan >> "$RUNNER_TEMP/tf.log" 2>&1
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      # The JSON form of a plan holds every value: plan_stats.py prints only counts, types, a cost note
+      # and the addresses of the changed resources.
+      - name: Plan summary (counts, types and cost)
+        if: steps.plan.outputs.code == '0' || steps.plan.outputs.code == '2'
+        run: |
+          set -o pipefail
+          terraform -chdir=infra/lab show -json tfplan 2>> "$RUNNER_TEMP/tf.log" \
+            | python tools/plan_stats.py > "$RUNNER_TEMP/stats.json"
+
+      # Only a plan with changes is uploaded. The key holds the commit and the run, so it cannot be
+      # placed in advance; the apply job checks the SHA-256 anyway (decision S3).
+      - name: Upload the plan file
+        id: upload
+        if: steps.plan.outputs.code == '2'
+        env:
+          ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          key="project45b/plans/${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.tfplan"
+          sha256="$(sha256sum infra/lab/tfplan | cut -d ' ' -f 1)"
+          if ! aws s3 cp infra/lab/tfplan "s3://tfstate-${ACCOUNT_ID}-eu-north-1/${key}" \
+              --only-show-errors > "$RUNNER_TEMP/s3.log" 2>&1; then
+            python tools/mask.py "$RUNNER_TEMP/s3.log"
+            exit 1
+          fi
+          {
+            echo "key=${key}"
+            echo "sha256=${sha256}"
+            echo "changes=true"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Output of init and plan (masked)
+        if: ${{ !cancelled() && steps.init.conclusion == 'success' }}
+        run: python tools/mask.py "$RUNNER_TEMP/tf.log"
+
+      - name: Plan record (job summary, masked)
+        if: ${{ !cancelled() }}
+        env:
+          INIT_CODE: ${{ steps.init.outputs.code }}
+          PLAN_CODE: ${{ steps.plan.outputs.code }}
+          PLAN_KEY: ${{ steps.upload.outputs.key }}
+          PLAN_SHA256: ${{ steps.upload.outputs.sha256 }}
+        run: >-
+          python tools/apply_record.py plan --init-code "$INIT_CODE" --plan-code "$PLAN_CODE"
+          --log "$RUNNER_TEMP/tf.log" --stats "$RUNNER_TEMP/stats.json"
+          --key "$PLAN_KEY" --sha256 "$PLAN_SHA256" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Result
+        env:
+          INIT_CODE: ${{ steps.init.outputs.code }}
+          PLAN_CODE: ${{ steps.plan.outputs.code }}
+        run: |
+          if [ "$PLAN_CODE" != 0 ] && [ "$PLAN_CODE" != 2 ]; then
+            echo "init or plan failed (init: ${INIT_CODE:-did not run}, plan: ${PLAN_CODE:-did not run}): see the job summary"
+            exit 1
+          fi
+
+  apply:
+    name: apply (infra/lab)
+    needs: plan
+    if: needs.plan.outputs.changes == 'true'
+    # Required reviewer (the owner), deployment branch main only, no admin bypass (PLAN.md section 7).
+    environment: lab
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: Install Terraform (version and SHA-256 pinned)
+        run: bash tools/install_terraform.sh
+
+      - name: Assume rl-ci-apply (OIDC)
+        env:
+          ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}
+        run: bash tools/oidc_env.sh rl-ci-apply
+
+      - name: terraform init
+        id: init
+        env:
+          ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}
+        run: |
+          set +e
+          terraform -chdir=infra/lab init -input=false -no-color -lockfile=readonly \
+            -backend-config="bucket=tfstate-${ACCOUNT_ID}-eu-north-1" > "$RUNNER_TEMP/tf.log" 2>&1
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      # The key must name this commit and this run: a plan file of another run is never applied.
+      - name: Download the plan file
+        id: download
+        if: steps.init.outputs.code == '0'
+        env:
+          ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}
+          PLAN_KEY: ${{ needs.plan.outputs.plan_key }}
+        run: |
+          set +e
+          if [[ ! "$PLAN_KEY" =~ ^project45b/plans/${GITHUB_SHA}-${GITHUB_RUN_ID}-[0-9]+\.tfplan$ ]]; then
+            echo "The plan file key does not name this commit and run."
+            echo "code=1" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          aws s3 cp "s3://tfstate-${ACCOUNT_ID}-eu-north-1/${PLAN_KEY}" infra/lab/tfplan \
+            --only-show-errors > "$RUNNER_TEMP/s3.log" 2>&1
+          code=$?
+          echo "code=${code}" >> "$GITHUB_OUTPUT"
+          if [ "$code" != 0 ]; then
+            python tools/mask.py "$RUNNER_TEMP/s3.log"
+            exit 1
+          fi
+
+      - name: Check the SHA-256 of the plan file
+        id: hash
+        if: steps.download.outputs.code == '0'
+        env:
+          PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "The plan job published no valid SHA-256."
+            exit 1
+          fi
+          echo "${PLAN_SHA256}  infra/lab/tfplan" | sha256sum --check --strict -
+
+      - name: Plan summary (counts, types and cost)
+        if: steps.hash.outcome == 'success'
+        run: |
+          set -o pipefail
+          terraform -chdir=infra/lab show -json tfplan 2>> "$RUNNER_TEMP/tf.log" \
+            | python tools/plan_stats.py > "$RUNNER_TEMP/stats.json"
+
+      # A saved plan is applied as it is: no -auto-approve, no new plan. Terraform refuses a plan file
+      # whose state has changed since it was made; then the workflow is run again. An `if:` without a
+      # status function also requires every earlier step to have succeeded.
+      - name: terraform apply (the checked plan file)
+        id: apply
+        if: steps.hash.outcome == 'success'
+        run: |
+          set +e
+          terraform -chdir=infra/lab apply -input=false -no-color -lock-timeout=120s \
+            tfplan >> "$RUNNER_TEMP/tf.log" 2>&1
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Delete the plan file
+        id: delete
+        if: steps.apply.outputs.code == '0'
+        env:
+          ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}
+          PLAN_KEY: ${{ needs.plan.outputs.plan_key }}
+        run: |
+          set +e
+          aws s3 rm "s3://tfstate-${ACCOUNT_ID}-eu-north-1/${PLAN_KEY}" \
+            --only-show-errors > "$RUNNER_TEMP/s3.log" 2>&1
+          code=$?
+          echo "code=${code}" >> "$GITHUB_OUTPUT"
+          if [ "$code" != 0 ]; then
+            python tools/mask.py "$RUNNER_TEMP/s3.log"
+          fi
+
+      - name: Output of init and apply (masked)
+        if: ${{ !cancelled() && steps.init.conclusion == 'success' }}
+        run: python tools/mask.py "$RUNNER_TEMP/tf.log"
+
+      - name: Apply record (job summary, masked)
+        if: ${{ !cancelled() }}
+        env:
+          INIT_CODE: ${{ steps.init.outputs.code }}
+          DOWNLOAD_CODE: ${{ steps.download.outputs.code }}
+          HASH_CHECK: ${{ steps.hash.outcome }}
+          APPLY_CODE: ${{ steps.apply.outputs.code }}
+          DELETE_CODE: ${{ steps.delete.outputs.code }}
+          PLAN_KEY: ${{ needs.plan.outputs.plan_key }}
+          PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
+        run: >-
+          python tools/apply_record.py apply --init-code "$INIT_CODE" --download-code "$DOWNLOAD_CODE"
+          --hash-check "$HASH_CHECK" --apply-code "$APPLY_CODE" --delete-code "$DELETE_CODE"
+          --log "$RUNNER_TEMP/tf.log" --stats "$RUNNER_TEMP/stats.json"
+          --key "$PLAN_KEY" --sha256 "$PLAN_SHA256" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Result
+        env:
+          APPLY_CODE: ${{ steps.apply.outputs.code }}
+          DELETE_CODE: ${{ steps.delete.outputs.code }}
+        run: |
+          if [ "$APPLY_CODE" != 0 ]; then
+            echo "Not applied, or the apply failed (exit code: ${APPLY_CODE:-did not run}): see the job summary"
+            exit 1
+          fi
+          if [ "$DELETE_CODE" != 0 ]; then
+            echo "::warning::The plan file was applied but not deleted: see the job summary"
+          fi

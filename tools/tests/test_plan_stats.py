@@ -2,11 +2,29 @@ import io
 import json
 
 import plan_stats
-from plan_stats import cost_note, count_changes, managed_types, summary
+from plan_stats import changed_resources, cost_note, count_changes, managed_types, summary
 
 
-def rc(*actions, type_="aws_ssm_parameter", mode="managed"):
-    return {"address": "x", "mode": mode, "type": type_, "change": {"actions": list(actions)}}
+def rc(*actions, type_="aws_ssm_parameter", mode="managed", address="x"):
+    return {"address": address, "mode": mode, "type": type_, "change": {"actions": list(actions)}}
+
+
+def test_changed_resources_name_the_action_in_plan_order():
+    plan = {"resource_changes": [
+        rc("create", address='aws_ssm_parameter.demo["message"]'), rc("no-op", address="a.unchanged"),
+        rc("update", address="b.changed"), rc("delete", "create", address="c.replaced"),
+        rc("create", "delete", address="d.replaced_first"), rc("delete", address="e.gone"),
+        rc("forget", address="f.forgotten"), rc("read", address="data.g.read", mode="data"),
+    ]}
+    assert changed_resources(plan) == [
+        {"action": "create", "address": 'aws_ssm_parameter.demo["message"]'},
+        {"action": "update", "address": "b.changed"},
+        {"action": "replace", "address": "c.replaced"},
+        {"action": "replace", "address": "d.replaced_first"},
+        {"action": "delete", "address": "e.gone"},
+        {"action": "forget", "address": "f.forgotten"},
+    ]
+    assert changed_resources({}) == []
 
 
 def test_counts_like_terraform():
@@ -52,3 +70,4 @@ def test_main_prints_counts_and_types_but_no_values(monkeypatch, capsys):
     assert data["summary"] == "1 to add, 0 to change, 0 to destroy"
     assert data["types"] == {"aws_ssm_parameter": 1}
     assert data["cost"].startswith("no charge expected")
+    assert data["changes"] == [{"action": "create", "address": "x"}]
