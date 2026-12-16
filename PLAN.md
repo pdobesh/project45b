@@ -182,7 +182,7 @@ Phases 0–1 survive unchanged: `ci.yml`, the checkers, `mask.py`, `apply.py`, t
 │   ├── terraform-plan.yml        # pull request → rl-ci-plan (OIDC) → masked plan comment
 │   ├── terraform-apply.yml       # push to main → plan (rl-ci-plan) → approval in lab → apply (rl-ci-apply)
 │   ├── codebuild-experiment.yml  # Phase 6 only: plan on the rl-ci-cb runner; deleted afterwards
-│   └── drift.yml                 # SHOULD: weekly refresh-only plan, opens an issue
+│   └── drift.yml                 # SHOULD: weekly plan of main, opens or comments one issue
 ├── bootstrap/ci/                 # owner applies with tools/apply.py; the pipeline never touches it
 │   ├── oidc.tf                   # data source of the provider; roles rl-ci-plan, rl-ci-apply
 │   ├── policies.tf               # inline policies via jsonencode, shared deny statements
@@ -458,6 +458,24 @@ Progress (scratch branch `scratch/phase-5-negative-tests`, pull request #8; evid
 
 ### Phase 8 — SHOULD (30 min)
 - `drift.yml`: weekly (`schedule`), `rl-ci-plan`. A scheduled run on `main` carries the `ref:refs/heads/main` subject. It runs `plan -refresh-only -detailed-exitcode` and puts the masked text into one issue through `tools/drift_issue.py` (a job with AWS access may not run `gh` or `actions/github-script`). `issues: write` only in that job.
+
+Progress (branch `phase-8-drift`):
+- [x] **`-refresh-only` replaced by a normal `plan -detailed-exitcode`.** A read-only `plan -refresh-only -lock=false` on 2026-12-16 reported all 4 lab resources as "changed outside of Terraform": `tags` went from null to `{}`, an AWS provider normalization. The normal plan of the same lab showed no changes. A refresh-only check would therefore open an issue every week for nothing. The normal plan reports what an apply would change: a change made outside Terraform, or a merged change that was never applied.
+- [x] **`.github/workflows/drift.yml`.** It runs every Monday at 05:23 UTC and on `workflow_dispatch`, and only on `main`.
+  - One job, `rl-ci-plan` through statement `Main` (this file at `refs/heads/main`), with permissions `contents: read`, `id-token: write` and `issues: write`.
+  - `init`, then `plan -detailed-exitcode -out=tfplan`. The output goes to a file and is printed through `mask.py`. The plan file stays on the runner.
+  - The issue step is the only one that gets the GitHub token. It runs even after a failed step (`!cancelled()`).
+  - The run fails only when the check itself fails. Drift gives a warning annotation and the issue.
+- [x] **`tools/drift_issue.py`** keeps one issue, found by a marker. It asks GitHub only for open issues created by `github-actions[bot]`, so issues filed by others can neither hide it nor stand in for it.
+  - On drift or a failed check it opens the issue, or comments on it while it is open.
+  - With no drift it comments only on an open issue, and leaves closing to the owner.
+  - **No values in the issue.** Drift usually means a value was changed by hand, so the issue holds no plan output. It has the result, the addresses and actions that would restore the configuration (from `plan_stats.py`), a link to the run, and how to restore or keep the change. The masked plan output is in the job log, which expires with the log retention. The whole text is still masked.
+  - Both points came from the security gate (WARN). The `creator` filter was checked against a public repository whose open issues come from the bot and a person: the filter returned only the bot's issues.
+- [x] **Tests.**
+  - `test_drift_issue.py` checks the outcomes, the foreign marker, paging, masking, the refusals, and that a failed API call does not print the token.
+  - `test_drift_workflow.py` checks the triggers, the plan role only, a normal plan with no apply or upload, and that only the issue step gets the token.
+  - Six deliberate faults in a copy of `drift.yml` were each refused by `check_workflows.py`: the apply role, the token in the job's `env:`, `id-token` at workflow level, a `pull_request` trigger, the plan output to the log, and a second `contents`.
+- [ ] After the merge, the first run by `workflow_dispatch`: expected "No changes" and no issue.
 
 ---
 

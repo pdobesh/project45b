@@ -1,0 +1,111 @@
+name: drift
+
+# Weekly drift check of infra/lab (PLAN.md, Phase 8). The job plans `main` with rl-ci-plan, which can
+# read the lab and its state and take the state lock but change nothing. The result goes into one
+# issue through tools/drift_issue.py: opened on drift or on a failed check, commented while it stays
+# open. The issue holds addresses and actions only, no values; the masked plan output is in the job
+# log. The plan file stays on the runner and is lost with it: a drift plan is never applied.
+#
+# Why a normal plan and not `plan -refresh-only`: on this lab a refresh-only plan reports every
+# resource as changed (`tags` null -> {}, an AWS provider normalization) while a normal plan shows no
+# changes. A normal plan reports what an apply would change, which is the drift that matters: a change
+# made outside Terraform, or a merged change that was not applied.
+#
+# The trust of rl-ci-plan pins this file at refs/heads/main (statement Main, decision O2). GitHub
+# disables a scheduled workflow after 60 days without activity in a public repository.
+
+on:
+  schedule:
+    - cron: "23 5 * * 1" # Mondays, 05:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drift
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    name: drift (infra/lab)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      # Before the role is assumed: the download runs without AWS credentials.
+      - name: Install Terraform (version and SHA-256 pinned)
+        run: bash tools/install_terraform.sh
+
+      - name: Assume rl-ci-plan (OIDC)
+        env:
+          ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}
+        run: bash tools/oidc_env.sh rl-ci-plan
+
+      # Terraform output goes to a file, never straight to the log. The exit codes go to step outputs,
+      # so the issue can report a failure too.
+      - name: terraform init
+        id: init
+        env:
+          ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}
+        run: |
+          set +e
+          terraform -chdir=infra/lab init -input=false -no-color -lockfile=readonly \
+            -backend-config="bucket=tfstate-${ACCOUNT_ID}-eu-north-1" > "$RUNNER_TEMP/tf.log" 2>&1
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: terraform plan (drift)
+        id: plan
+        if: steps.init.outputs.code == '0'
+        run: |
+          set +e
+          terraform -chdir=infra/lab plan -input=false -no-color -lock-timeout=120s \
+            -detailed-exitcode -out=tfplan >> "$RUNNER_TEMP/tf.log" 2>&1
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      # The JSON form of a plan holds every value: plan_stats.py reads it and prints only counts,
+      # resource types, addresses and a cost note.
+      - name: Plan summary (counts and addresses)
+        if: steps.plan.outputs.code == '0' || steps.plan.outputs.code == '2'
+        run: |
+          set -o pipefail
+          terraform -chdir=infra/lab show -json tfplan 2>> "$RUNNER_TEMP/tf.log" \
+            | python tools/plan_stats.py > "$RUNNER_TEMP/stats.json"
+
+      - name: Output of init and plan (masked)
+        if: ${{ !cancelled() && steps.init.conclusion == 'success' }}
+        run: python tools/mask.py "$RUNNER_TEMP/tf.log"
+
+      - name: Drift issue (masked)
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INIT_CODE: ${{ steps.init.outputs.code }}
+          PLAN_CODE: ${{ steps.plan.outputs.code }}
+        run: >-
+          python tools/drift_issue.py --init-code "$INIT_CODE" --plan-code "$PLAN_CODE"
+          --stats "$RUNNER_TEMP/stats.json"
+
+      - name: Result
+        env:
+          INIT_CODE: ${{ steps.init.outputs.code }}
+          PLAN_CODE: ${{ steps.plan.outputs.code }}
+        run: |
+          if [ "$PLAN_CODE" = 2 ]; then
+            echo "::warning::Drift: the lab differs from the configuration on main. See the drift issue."
+          elif [ "$PLAN_CODE" != 0 ]; then
+            echo "init or plan failed (init: ${INIT_CODE:-did not run}, plan: ${PLAN_CODE:-did not run}): see the drift issue"
+            exit 1
+          fi
