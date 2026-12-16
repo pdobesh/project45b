@@ -475,7 +475,16 @@ Progress (scratch branch `scratch/phase-5-negative-tests`, pull request #8; evid
   - **Handshake:** the console of this account (the Free plan's "new AWS experience") does not offer Developer Tools → Connections in its menus. Its assistant pointed to "activate advanced features" instead. That needs the paid plan first, removes the spend limit and cannot be reversed, so the owner did not do it. The page itself opened through its direct URL (`…/codesuite/settings/connections?region=eu-north-1`), and the handshake worked there. The connection is `AVAILABLE`, with the GitHub App installed by the owner.
   - **First `connection` apply failed.** `CreateProject` returned `OAuthProviderException: User is not authorized to access connection`. CloudTrail showed why: CodeBuild had assumed `rl-ci-cb` and called **`codestar-connections:GetConnection`**, the old service prefix, on the new `codeconnections` ARN. The role's guardrail denied `codestar-connections:*`. Nothing was created; the apply log records the failure.
   - **Fix:** `rl-ci-cb` now has the two reads under both prefixes, and its Deny lists the changing actions under both prefixes. The CodeBuild documentation names only the `codeconnections:` actions, so this finding goes into the ADR.
-- Next, owner: apply `connection` again (2 to add, 2 policies to change).
+- Step 2, second part (2026-12-16):
+  - The next `connection` apply updated the two policies and failed again at `CreateProject`, 2 s later. CloudTrail showed the same explicit deny: IAM had not yet propagated the new policy.
+  - A plain re-run created the project and the webhook (2 to add). Read-only checks of the result:
+    - the project is private, ARM small, privileged mode off, one build at a time, timeouts 20 and 5 minutes;
+    - the webhook is `ACTIVE` with the three filters;
+    - a repository webhook to CodeBuild appeared under `repos/…/hooks`, with the events `workflow_job` and `issue_comment` (U4: yes);
+    - CodeBuild set the webhook's pull request build policy to its default, comment approval for all pull requests (`requiresCommentApproval = ALL_PULL_REQUESTS`). Whether that also holds back workflow jobs shows in the first pull request run.
+  - `verify.ps1` with all three roles: 222 checks, 0 failed (`docs/evidence/policy-check/verify-2026-12-16.txt`).
+  - The IAM policy simulator never matches an action of one prefix to an ARN of the other, not even in an Allow or a Deny on `Resource "*"`. So `verify.ps1` simulates actions on connection ARNs under the new prefix only. The real `CreateProject` is the proof that the old prefix is allowed for `rl-ci-cb`.
+- Step 3: `codebuild-experiment.yml` written. It uses the secret `ACCOUNT_ID` for the backend bucket, like the other workflows (decision S2), instead of reading the account ID with `sts get-caller-identity`. Its first run is the pull request that adds it.
 
 ### Phase 7 — ADR, README, understanding check (45 min)
 - ADR 0001, written as a comparison with the evidence of Phases 5–6:
