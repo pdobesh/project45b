@@ -76,7 +76,8 @@ $checks = @(
     @{ Actions = "codeconnections:UseConnection", "codeconnections:DeleteConnection", "codeconnections:UpdateConnectionInstallation"
        Resource = $otherConnection; Expect = $both },
     # rl-ci-cb has no explicit Deny on these two: they are allowed on its own connection only.
-    @{ Actions = "codeconnections:GetConnection", "codeconnections:GetConnectionToken"
+    @{ Actions = "codeconnections:GetConnection", "codeconnections:GetConnectionToken",
+                 "codestar-connections:GetConnection", "codestar-connections:GetConnectionToken"
        Resource = $otherConnection; Expect = (Expect $D $D $N) },
     @{ Actions = "logs:DeleteLogGroup", "logs:PutRetentionPolicy"
        Resource = "arn:aws:logs:${Region}:${account}:log-group:/aws/codebuild/rl-ci-cb"; Expect = $both },
@@ -107,9 +108,12 @@ $checks = @(
     @{ Actions = "s3:ListBucket"; Resource = $bucket; Prefix = "project45b/bootstrap-ci/"; Expect = $neither }
 )
 if ($connection -and $connection -ne "None") {
-    $checks += @{ Actions = "codeconnections:GetConnection", "codeconnections:GetConnectionToken"
+    # CodeBuild checks the old prefix (codestar-connections:GetConnection) on the new ARN.
+    $checks += @{ Actions = "codeconnections:GetConnection", "codeconnections:GetConnectionToken",
+                            "codestar-connections:GetConnection", "codestar-connections:GetConnectionToken"
                   Resource = $connection; Expect = (Expect $D $D $A) }
-    $checks += @{ Actions = "codeconnections:UseConnection", "codeconnections:DeleteConnection", "codeconnections:TagResource"
+    $checks += @{ Actions = "codeconnections:UseConnection", "codeconnections:DeleteConnection", "codeconnections:TagResource",
+                            "codestar-connections:UseConnection", "codestar-connections:DeleteConnection"
                   Resource = $connection; Expect = $both }
 }
 

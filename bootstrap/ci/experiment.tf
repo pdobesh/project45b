@@ -27,6 +27,14 @@ locals {
   # The workflow that may use the runner, and the only GitHub account whose events start a build.
   cb_workflow_name = "codebuild-experiment"
 
+  # CodeConnections was renamed from CodeStar Connections; IAM knows both prefixes.
+  cb_connection_prefixes = ["codeconnections", "codestar-connections"]
+  cb_connection_reads    = ["GetConnection", "GetConnectionToken"]
+  cb_connection_denied = [
+    "Create*", "Delete*", "Update*", "Tag*", "Untag*", "Use*", "Pass*", "Start*", "Register*",
+    "GetIndividualAccessToken", "GetInstallationUrl",
+  ]
+
   cb_runner_statements = concat(
     [
       {
@@ -39,11 +47,13 @@ locals {
     ],
     [
       for connection in aws_codeconnections_connection.github : {
-        # The two actions the CodeBuild documentation lists for a GitHub App connection.
-        # GetConnectionToken is permission-only: no API returns the token to a build step.
+        # The two actions the CodeBuild documentation lists for a GitHub App connection, under both
+        # service prefixes. CodeBuild checks the old one: on 2026-12-16 CreateProject failed because
+        # the role was denied codestar-connections:GetConnection on this codeconnections ARN
+        # (CloudTrail). GetConnectionToken is permission-only: no API returns the token to a step.
         Sid       = "OwnConnection"
         Effect    = "Allow"
-        Action    = ["codeconnections:GetConnection", "codeconnections:GetConnectionToken"]
+        Action    = flatten([for prefix in local.cb_connection_prefixes : [for a in local.cb_connection_reads : "${prefix}:${a}"]])
         Resource  = connection.arn
         Condition = local.in_region
       }
@@ -51,27 +61,14 @@ locals {
   )
 
   # The guardrails of the OIDC roles, with one difference: instead of every connection action,
-  # rl-ci-cb is denied every connection action except the two above.
+  # rl-ci-cb is denied every connection action except the two reads above, under both prefixes.
   cb_guardrail_statements = concat(
     [for s in local.guardrail_statements : s if s.Sid != "DenyConnections"],
     [
       {
-        Sid    = "DenyConnectionsExceptOwnUse"
-        Effect = "Deny"
-        Action = [
-          "codeconnections:Create*",
-          "codeconnections:Delete*",
-          "codeconnections:Update*",
-          "codeconnections:Tag*",
-          "codeconnections:Untag*",
-          "codeconnections:Use*",
-          "codeconnections:Pass*",
-          "codeconnections:Start*",
-          "codeconnections:Register*",
-          "codeconnections:GetIndividualAccessToken",
-          "codeconnections:GetInstallationUrl",
-          "codestar-connections:*",
-        ]
+        Sid      = "DenyConnectionsExceptOwnUse"
+        Effect   = "Deny"
+        Action   = flatten([for prefix in local.cb_connection_prefixes : [for a in local.cb_connection_denied : "${prefix}:${a}"]])
         Resource = "*"
       },
     ],

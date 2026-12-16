@@ -6,3 +6,5 @@ Written by `tools/apply.py` (owner's machine). The pipeline writes its apply rec
 |---|---|---|---|---|---|
 | 2026-12-15T16:54:35Z | bootstrap/ci | 0d43bf92e266 | arn:aws:iam::<account-id>:user/tf-admin | 9 to add, 0 to change, 0 to destroy |  |
 | 2026-12-15T19:05:43Z | bootstrap/ci | ca2b79cd8064 | arn:aws:iam::<account-id>:user/tf-admin | 0 to add, 2 to change, 0 to destroy |  |
+| 2026-12-16T16:16:46Z | bootstrap/ci | b5096bab0a33 | arn:aws:iam::<account-id>:user/tf-admin | 7 to add, 0 to change, 0 to destroy |  |
+| 2026-12-16T18:27:15Z | bootstrap/ci | b5096bab0a33 (uncommitted changes) | arn:aws:iam::<account-id>:user/tf-admin | FAILED after plan: 2 to add, 0 to change, 0 to destroy |  |
