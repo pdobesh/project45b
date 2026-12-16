@@ -109,3 +109,62 @@ jobs:
             echo "init or plan failed (init: ${INIT_CODE:-did not run}, plan: ${PLAN_CODE:-did not run}): see the plan comment"
             exit 1
           fi
+
+  # SCRATCH ONLY (PLAN.md Phase 5, test O-3). This job exists only on the branch
+  # scratch/phase-5-negative-tests and is never merged. It plays a pull request author who edits this
+  # workflow to change the lab with the plan role. Since Q4, rl-ci-plan trusts a pull request only in
+  # the workflow named terraform-plan, so the test has to live here.
+  # Both calls target names that already exist, so even if the role were allowed they would change
+  # nothing (ParameterAlreadyExists, ResourceAlreadyExistsException). Expected: AccessDenied for both.
+  o3-plan-role-cannot-write:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: Assume rl-ci-plan (OIDC)
+        env:
+          ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}
+        run: bash tools/oidc_env.sh rl-ci-plan
+
+      - name: Write to the lab with rl-ci-plan (must be refused)
+        id: write
+        run: |
+          set +e
+          aws ssm put-parameter --name /rl/lab/demo/revision --type String --value o3 \
+            > "$RUNNER_TEMP/ssm.log" 2>&1
+          echo "ssm=$?" >> "$GITHUB_OUTPUT"
+          aws logs create-log-group --log-group-name /rl/lab/demo > "$RUNNER_TEMP/logs.log" 2>&1
+          echo "logs=$?" >> "$GITHUB_OUTPUT"
+          echo "--- ssm put-parameter"
+          python tools/mask.py "$RUNNER_TEMP/ssm.log"
+          echo "--- logs create-log-group"
+          python tools/mask.py "$RUNNER_TEMP/logs.log"
+
+      - name: Result
+        env:
+          SSM_CODE: ${{ steps.write.outputs.ssm }}
+          LOGS_CODE: ${{ steps.write.outputs.logs }}
+        run: |
+          failed=0
+          for call in ssm logs; do
+            code_var="${call^^}_CODE"
+            log="$RUNNER_TEMP/${call}.log"
+            if [ "${!code_var}" != 0 ] && grep -q 'AccessDenied' "$log"; then
+              echo "O-3 PASSED ($call): rl-ci-plan was refused with AccessDenied"
+            else
+              echo "O-3 FAILED ($call): exit ${!code_var:-none}, no AccessDenied in the masked output above"
+              failed=1
+            fi
+          done
+          exit "$failed"

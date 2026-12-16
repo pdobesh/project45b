@@ -1,0 +1,144 @@
+name: negative-tests
+
+# PLAN.md Phase 5: OIDC negative tests. SCRATCH ONLY: this file lives on the branch
+# scratch/phase-5-negative-tests and is never merged. `ci` fails on it on purpose
+# (tools/check_workflows.py knows no workflow of this name).
+#
+# Every job here asks for something the trust or the environment must refuse. None of them writes
+# anything: if a refusal unexpectedly failed, the job would only have run `aws sts get-caller-identity`
+# inside tools/oidc_env.sh, and its Result step fails loudly. A test passes only on AccessDenied, not
+# on any other failure. Test O-3 is a job in this branch's terraform-plan.yml: since Q4, rl-ci-plan
+# trusts a pull request only in the workflow named terraform-plan.
+
+on:
+  push:
+    branches: [scratch/phase-5-negative-tests]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # O-1, wrong branch: a branch other than main asks for environment lab. Expected: GitHub refuses the
+  # deployment (deployment branches: main only), the job never starts, and no token with the subject
+  # environment:lab is issued. The job has no id-token permission at all.
+  o1-wrong-branch:
+    if: github.event_name == 'push'
+    environment: lab
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - run: |
+          echo "O-1 FAILED: a job of a scratch branch started in environment lab"
+          exit 1
+
+  # O-2, wrong subject: the pull_request subject asks for rl-ci-apply, without environment lab.
+  # Expected: AccessDenied (rl-ci-apply trusts only environment:lab in terraform-apply.yml on main).
+  o2-apply-role-from-pull-request:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Assume rl-ci-apply from a pull request (must be refused)
+        id: assume
+        env:
+          ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}
+        run: |
+          set +e
+          bash tools/oidc_env.sh rl-ci-apply > "$RUNNER_TEMP/assume.log" 2>&1
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+          python tools/mask.py "$RUNNER_TEMP/assume.log"
+      - name: Result
+        env:
+          CODE: ${{ steps.assume.outputs.code }}
+        run: |
+          if [ "$CODE" = 1 ] && grep -q 'AccessDenied' "$RUNNER_TEMP/assume.log"; then
+            echo "O-2 PASSED: rl-ci-apply refused the pull_request subject"
+          else
+            echo "O-2 FAILED: rl-ci-apply was assumed from a pull request (exit ${CODE:-none}, no AccessDenied in the masked output above)"
+            exit 1
+          fi
+
+  # Q4-a, workflow name: a pull request job of a workflow not named terraform-plan asks for rl-ci-plan.
+  # Expected: AccessDenied (statement PullRequest requires workflow = terraform-plan).
+  q4a-plan-role-other-workflow:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Assume rl-ci-plan from workflow negative-tests (must be refused)
+        id: assume
+        env:
+          ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}
+        run: |
+          set +e
+          bash tools/oidc_env.sh rl-ci-plan > "$RUNNER_TEMP/assume.log" 2>&1
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+          python tools/mask.py "$RUNNER_TEMP/assume.log"
+      - name: Result
+        env:
+          CODE: ${{ steps.assume.outputs.code }}
+        run: |
+          if [ "$CODE" = 1 ] && grep -q 'AccessDenied' "$RUNNER_TEMP/assume.log"; then
+            echo "Q4-a PASSED: rl-ci-plan refused a pull request outside terraform-plan"
+          else
+            echo "Q4-a FAILED: rl-ci-plan was assumed outside terraform-plan (exit ${CODE:-none}, no AccessDenied in the masked output above)"
+            exit 1
+          fi
+
+  # Q4-b, branch push: a push to a branch other than main asks for rl-ci-plan.
+  # Expected: AccessDenied (statement Main requires ref:refs/heads/main and job_workflow_ref
+  # terraform-apply.yml or drift.yml at refs/heads/main).
+  q4b-plan-role-branch-push:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Assume rl-ci-plan from a branch push (must be refused)
+        id: assume
+        env:
+          ACCOUNT_ID: ${{ secrets.ACCOUNT_ID }}
+        run: |
+          set +e
+          bash tools/oidc_env.sh rl-ci-plan > "$RUNNER_TEMP/assume.log" 2>&1
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+          python tools/mask.py "$RUNNER_TEMP/assume.log"
+      - name: Result
+        env:
+          CODE: ${{ steps.assume.outputs.code }}
+        run: |
+          if [ "$CODE" = 1 ] && grep -q 'AccessDenied' "$RUNNER_TEMP/assume.log"; then
+            echo "Q4-b PASSED: rl-ci-plan refused a push to a branch other than main"
+          else
+            echo "Q4-b FAILED: rl-ci-plan was assumed from a branch push (exit ${CODE:-none}, no AccessDenied in the masked output above)"
+            exit 1
+          fi
