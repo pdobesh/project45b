@@ -1,0 +1,7 @@
+# trivy release that tools/install_trivy.sh accepts (the version of the owner's WSL install).
+# Digests reported by the GitHub API for the release assets on 2026-12-16:
+#   https://github.com/aquasecurity/trivy/releases/tag/v0.76.1 (an immutable release)
+# `ci` runs it with --skip-check-update, so the checks are the ones built into this binary.
+# version 0.76.1
+c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0  trivy_0.76.1_Linux-64bit.tar.gz
+e174dff2a6dba5e3ae41f8d0537a6324405bd08132497340304c6b20e0f16a1f  trivy_0.76.1_Linux-ARM64.tar.gz
