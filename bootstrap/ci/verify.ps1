@@ -29,9 +29,11 @@ if ($LASTEXITCODE -ne 0 -or $account -notmatch '^\d{12}$') { throw "No AWS ident
 
 $bucket = "arn:aws:s3:::tfstate-$account-$Region"
 # rl-ci-cb exists only during Phase 6. list-roles does not fail when it is absent.
-$present = @(& aws iam list-roles --profile $Profile --path-prefix /rl/ci/ --query "Roles[].RoleName" --output json | ConvertFrom-Json)
+# Text output, split here: PowerShell 5.1 returns a JSON array from ConvertFrom-Json as one object.
+$present = ((& aws iam list-roles --profile $Profile --path-prefix /rl/ci/ --query "Roles[].RoleName" --output text) -join " ") -split "\s+"
 if ($LASTEXITCODE -ne 0) { throw "list-roles failed." }
-$roles = @("rl-ci-plan", "rl-ci-apply") + @($present | Where-Object { $_ -eq "rl-ci-cb" })
+$roles = @("rl-ci-plan", "rl-ci-apply")
+if ($present -contains "rl-ci-cb") { $roles += "rl-ci-cb" }
 $roleArn = @{}
 foreach ($r in @("rl-ci-plan", "rl-ci-apply", "rl-ci-cb")) { $roleArn[$r] = "arn:aws:iam::${account}:role/rl/ci/$r" }
 
@@ -76,8 +78,7 @@ $checks = @(
     @{ Actions = "codeconnections:UseConnection", "codeconnections:DeleteConnection", "codeconnections:UpdateConnectionInstallation"
        Resource = $otherConnection; Expect = $both },
     # rl-ci-cb has no explicit Deny on these two: they are allowed on its own connection only.
-    @{ Actions = "codeconnections:GetConnection", "codeconnections:GetConnectionToken",
-                 "codestar-connections:GetConnection", "codestar-connections:GetConnectionToken"
+    @{ Actions = "codeconnections:GetConnection", "codeconnections:GetConnectionToken"
        Resource = $otherConnection; Expect = (Expect $D $D $N) },
     @{ Actions = "logs:DeleteLogGroup", "logs:PutRetentionPolicy"
        Resource = "arn:aws:logs:${Region}:${account}:log-group:/aws/codebuild/rl-ci-cb"; Expect = $both },
@@ -108,12 +109,13 @@ $checks = @(
     @{ Actions = "s3:ListBucket"; Resource = $bucket; Prefix = "project45b/bootstrap-ci/"; Expect = $neither }
 )
 if ($connection -and $connection -ne "None") {
-    # CodeBuild checks the old prefix (codestar-connections:GetConnection) on the new ARN.
-    $checks += @{ Actions = "codeconnections:GetConnection", "codeconnections:GetConnectionToken",
-                            "codestar-connections:GetConnection", "codestar-connections:GetConnectionToken"
+    # CodeBuild checks the old prefix (codestar-connections:GetConnection) on this new ARN, and the
+    # role allows it. The simulator never matches an action of one prefix to an ARN of the other
+    # (implicitDeny even for Allow or Deny on Resource "*"), so on connection ARNs only the new
+    # prefix is simulated; the old one was proven by the real CreateProject on 2026-12-16.
+    $checks += @{ Actions = "codeconnections:GetConnection", "codeconnections:GetConnectionToken"
                   Resource = $connection; Expect = (Expect $D $D $A) }
-    $checks += @{ Actions = "codeconnections:UseConnection", "codeconnections:DeleteConnection", "codeconnections:TagResource",
-                            "codestar-connections:UseConnection", "codestar-connections:DeleteConnection"
+    $checks += @{ Actions = "codeconnections:UseConnection", "codeconnections:DeleteConnection", "codeconnections:TagResource"
                   Resource = $connection; Expect = $both }
 }
 
