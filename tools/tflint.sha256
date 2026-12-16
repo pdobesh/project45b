@@ -1,0 +1,11 @@
+# tflint and the AWS ruleset that tools/install_tflint.sh accepts (the versions of the owner's WSL install).
+# Digests reported by the GitHub API for the release assets on 2026-12-16:
+#   https://github.com/terraform-linters/tflint/releases/tag/v0.65.0 (an immutable release)
+#   https://github.com/terraform-linters/tflint-ruleset-aws/releases/tag/v0.50.0
+# The ruleset version must equal the one in .tflint.hcl. When either changes, replace its lines the same way.
+# version 0.65.0
+# ruleset-aws 0.50.0
+d4c545ed2e29d6338604b586f34f544f380f70f243aa72f7b484713835eaec61  tflint_linux_amd64.zip
+843017c47a98be1de4d88fa038daa293770fe25cd01656c4f08b2e30d1d3b3a0  tflint_linux_arm64.zip
+cdd433fdbc0929e7b9f9709dd9e72237fdfe1fc235674445c284b1e4b94a5c26  tflint-ruleset-aws_linux_amd64.zip
+9be425f8a8e32b118b03a6f368d381aa8b9bebece5e4f9bb7d028e96ca9e0ee2  tflint-ruleset-aws_linux_arm64.zip

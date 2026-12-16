@@ -61,6 +61,32 @@ jobs:
       - name: gitleaks (full history)
         run: gitleaks git --redact --no-banner --exit-code 1 .
 
+      - name: Install tflint and its AWS ruleset (versions and SHA-256 pinned)
+        run: bash tools/install_tflint.sh
+
+      # Every directory with .tf files outside hidden directories (.terraform, .git, caches), with the
+      # repository's .tflint.hcl. No `tflint --init`: the installer has put the pinned ruleset where
+      # tflint looks for it.
+      - name: tflint (every Terraform root)
+        run: |
+          roots="$(find . -name '.?*' -prune -o -name '*.tf' -printf '%h\n' | sort -u)"
+          for root in $roots; do
+            echo "tflint ${root#./}"
+            tflint --chdir="$root" --config="$PWD/.tflint.hcl" --format=compact
+          done
+
+      - name: Install trivy (version and SHA-256 pinned)
+        run: bash tools/install_trivy.sh
+
+      # Only the checks built into the pinned binary (--skip-check-update), no telemetry, no version
+      # check. Any finding fails, whatever its severity. An accepted finding is an inline
+      # `#trivy:ignore:<id>` comment with its reason next to the resource.
+      - name: trivy config (Terraform)
+        run: >-
+          TRIVY_CACHE_DIR="$RUNNER_TEMP/trivy-cache"
+          trivy config --skip-check-update --skip-version-check --disable-telemetry
+          --misconfig-scanners terraform --skip-dirs '**/.terraform' --exit-code 1 --quiet .
+
       - name: Install Terraform (version and SHA-256 pinned)
         run: bash tools/install_terraform.sh
 

@@ -91,7 +91,7 @@ identities as WARN (section E of `.claude/agents/public-repo-security.md`).
 | What | Where in this brief |
 |---|---|
 | gitleaks 8.30.1 (a pre-commit hook in an earlier project) | `ci` installs the pinned binary and scans the full history. The security agent runs it from WSL `Ubuntu-24.04`. No pre-commit hook here: commits are made from Windows, where pre-commit is not installed |
-| trivy and tflint as pinned binaries with SHA-256; `.tflint.hcl` (terraform `recommended`, AWS ruleset) | Phase 2: run locally in WSL. In `ci` from a separate pull request (pinned binaries, plugin signature) |
+| trivy and tflint as pinned binaries with SHA-256; `.tflint.hcl` (terraform `recommended`, AWS ruleset) | Phase 2: run locally in WSL. In `ci` since 2026-12-16 (separate pull request): pinned binaries, and the AWS ruleset pinned by SHA-256 instead of `tflint --init` |
 | One plan comment per pull request, found by a marker and updated | `terraform-plan.yml`, Phase 3. The text comes from `tools/mask.py`: a public repository cannot print the raw plan to the log |
 | One drift issue per root; comments while it stays open | `drift.yml`, Phase 8, masked |
 | `default_tags` `Project` and `ManagedBy = terraform`; a cost estimate with every plan | `bootstrap/ci` and `infra/lab`, Phases 2–3 |
@@ -301,6 +301,11 @@ Progress (2026-12-15, branch `phase-2-bootstrap-ci`):
 - [x] Inline policy size: `rl-ci-plan` 3,317 and `rl-ci-apply` 4,270 characters, against the limit of 10,240.
 - [x] `check_repo.py`: lock files may hold only `hashicorp/aws`; module sources only `./` or `../`, also in `.tftest.hcl`.
 - [x] `.tflint.hcl` (terraform `recommended`, AWS ruleset 0.50.0); tflint and trivy config are clean, run in WSL. Adding them to `ci` is a separate pull request.
+  - Done on 2026-12-16. `tools/install_tflint.sh` and `tools/install_trivy.sh` accept only the SHA-256 in `tools/tflint.sha256` and `tools/trivy.sha256`. These are the digests GitHub reports for the release assets; the tflint and trivy releases are immutable. The versions are those of the WSL install: tflint 0.65.0, ruleset 0.50.0, trivy 0.76.1.
+  - The ruleset is placed where `tflint --init` would put it, so nothing is fetched at run time. The installer refuses a ruleset version that differs from `.tflint.hcl`.
+  - `trivy config` runs with `--skip-check-update`, so it uses the checks built into the pinned binary, not a bundle pulled from a registry. It also runs without telemetry or a version check, and fails on any finding.
+  - `ci` lints every directory with `.tf` files. In a copy of `infra/lab`, a removed `#trivy:ignore:AVD-AWS-0017` and an unused variable were both caught.
+  - `test_pinned_tools.py` checks that every `*.sha256` file covers amd64 and arm64 and matches `.terraform-version` and `.tflint.hcl`.
 - `experiment.tf` and `var.codebuild_experiment` are deferred to Phase 6: there is nothing to switch before then.
 - [x] Pull request #1 merged (rebase), `ci` green on the pull request and on `main`; the base-branch checker ran for the first time.
 - [x] Step 1: environment `lab` created by Claude through the API at the owner's request, 2026-12-15. Settings gate: PASS. `prevent_self_review` is off on purpose: the owner is the only reviewer.
