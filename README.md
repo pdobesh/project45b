@@ -72,6 +72,16 @@ Exit code 2 means "Cannot have more than 0 builds in queue": the account has no 
 experiment is then skipped and the result recorded. `.\tools\probe.ps1 -DryRun` shows what it would
 create, with any profile; `-CleanupOnly` removes leftovers of an interrupted run.
 
+Result on 2026-12-16: **GO**. One build on ARM small succeeded in 5 s (billed as 1 minute), and the
+clean-up left nothing ([evidence](docs/evidence/ci-probe/03-throwaway-build.txt)).
+
+## The CodeBuild experiment (owner, Phase 6)
+
+`bootstrap/ci/experiment.tf` creates the runner only while `codebuild_experiment` is not `off`. The
+owner sets the mode in `bootstrap/ci/terraform.tfvars` (gitignored) and applies with `tools/apply.py`:
+`pending` (connection, role, log group), then, after the console handshake, `connection` (project and
+webhook), and `off` again for the teardown. `pat` is the token fallback if no connection can be created.
+
 ## Build minutes and cost
 
 *(Phase 6: per build, from `tools/build_minutes.py`.)*
