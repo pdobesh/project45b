@@ -142,3 +142,20 @@ None of them contains:
 - a 12-digit number other than the AWS documentation examples, or a run of 13 or more digits;
 - a JWT, an `AKIA`/`ASIA` key ID or a GitHub token;
 - an `::add-mask::` line, an e-mail address or a local path.
+
+## Follow-up on 2026-12-16: an unchanged lab skips the apply (C2)
+
+Pull request [#7](https://github.com/pdobesh/project45b/pull/7) added only this record. Its merge
+pushed `0b1afad` to `main` and started
+[run 49782087290](https://github.com/pdobesh/project45b/actions/runs/49782087290).
+
+```text
+  sub = repo:pdobesh@354404008/project45b@1497788619:ref:refs/heads/main
+Assumed role: arn:aws:sts::<account-id>:assumed-role/rl-ci-plan/gha-49782087290-1
+No changes. Your infrastructure matches the configuration.
+```
+
+- **Job `plan`** succeeded. Its step "Upload the plan file" was skipped, so no plan file was written to S3.
+- **Job `apply`** was skipped (`changes` was not `true`).
+- **No approval:** the run has 0 pending deployments and 0 approvals, so no approval was requested in `lab`.
+- **Log scan:** the plan job log (365 lines) holds no 12-digit number, no run of 13 or more digits, no JWT and no token.
