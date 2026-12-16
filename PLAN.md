@@ -10,7 +10,8 @@ of the brief, and it is removed again when they are done.
 Status: Phases 0–4 done (2026-12-16); variant C chosen by the owner on 2026-12-15 (section 1c).
 Phase 5: the negative tests O-1 to O-3 and two Q4 checks were all refused on 2026-12-16. Test O-4 (a
 fork, owner's second account) and the settings screenshots (owner) are left. Phase 8 (weekly drift
-check) done on 2026-12-16. Next: Phase 6 (owner gate, probe 3), then Phase 7.
+check) done on 2026-12-16. Phase 6: probe 3 passed on 2026-12-16 (GO), the experiment's Terraform
+is written; next is the owner's apply with `codebuild_experiment = "pending"`. Then Phase 7.
 Working folder: `C:\pokusy\project45b`.
 Repository: `pdobesh/project45b`, **public**. On the GitHub free plan, environment protection rules
 need a public repository.
@@ -59,7 +60,7 @@ its webhook filter lets in. The experiment measures the difference instead of as
 |---|---|---|
 | Probe 1, `aws codebuild list-projects` | `[]`, no error | CodeBuild answers on the Free plan; nothing to clean up |
 | Probe 2, ARM quotas | Small 15, Medium 15, Large 15, XLarge 0, 2XLarge 0 concurrent builds | `ARM_CONTAINER` small is allowed. This does **not** rule out "Cannot have more than 0 builds in queue": only probe 3 shows that |
-| Probe 3, throwaway build | **not run**; it needs the admin profile | Gate of the CodeBuild experiment (Phase 6) only; the OIDC path does not depend on it |
+| Probe 3, throwaway build | **GO** on 2026-12-16 (owner, admin profile): one build on `ARM_CONTAINER` small `SUCCEEDED` in 5 s, billed as 1 minute; the clean-up left nothing (`03-throwaway-build.txt`) | Gate of the CodeBuild experiment (Phase 6) only; the OIDC path does not depend on it. The account has a build quota |
 | Probe 4, owner's GitHub ID | `354404008` (`pdobesh`) | Part of the OIDC `sub` and the `ACTOR_ACCOUNT_ID` pattern `^354404008$` |
 | IAM | no role named `rl-*`, nothing under `/rl/`. OIDC providers: 0 at 16:38 UTC, **1 since 16:56 UTC** (section 1c). CI users with long-lived access keys and their roles, from an earlier private project (section 1b) | `rl-plan` and `rl-apply`, which the brief builds on, do not exist (section 2, decision A1) |
 | CodeConnections, source credentials | none; `list-connections` answers without error | Read access works; whether `CreateConnection` is allowed shows in Phase 6 |
@@ -230,7 +231,7 @@ project and `aws:SourceAccount`; the project ARN is built from the name, so ther
 | Change lab: SSM put, delete, tag on `parameter/rl/lab/*`; logs create, delete, retention, tag on `/rl/lab/*` | no | yes | no |
 | Own log group `/aws/codebuild/rl-ci-cb`: `CreateLogStream`, `PutLogEvents`; connection: `codeconnections:GetConnection`, `GetConnectionToken` (absent with `pat`) | no | no | yes |
 | **Deny** every IAM action except `Get*`, `List*` on `role/rl/ci/*` and on the OIDC provider | yes | yes | yes |
-| **Deny** every changing CodeBuild action on `project/rl-ci-*` (this covers the webhook); every CodeConnections action except the two above | yes | yes | yes |
+| **Deny** every changing CodeBuild action on `project/rl-ci-*` (this covers the webhook); CodeConnections: every action for the OIDC roles, every action except the two above for `rl-ci-cb` | yes | yes | yes |
 | **Deny** delete and retention changes on `/aws/codebuild/rl-ci-*` | yes | yes | yes |
 | **Deny** any S3 action on `project45b/bootstrap-ci/*`; `s3:BypassGovernanceRetention` everywhere | yes | yes | yes |
 
@@ -306,7 +307,7 @@ Progress (2026-12-15, branch `phase-2-bootstrap-ci`):
   - `trivy config` runs with `--skip-check-update`, so it uses the checks built into the pinned binary, not a bundle pulled from a registry. It also runs without telemetry or a version check, and fails on any finding.
   - `ci` lints every directory with `.tf` files. In a copy of `infra/lab`, a removed `#trivy:ignore:AVD-AWS-0017` and an unused variable were both caught.
   - `test_pinned_tools.py` checks that every `*.sha256` file covers amd64 and arm64 and matches `.terraform-version` and `.tflint.hcl`.
-- `experiment.tf` and `var.codebuild_experiment` are deferred to Phase 6: there is nothing to switch before then.
+- `experiment.tf` and `var.codebuild_experiment` are deferred to Phase 6: there is nothing to switch before then. Written on 2026-12-16 (Phase 6 progress).
 - [x] Pull request #1 merged (rebase), `ci` green on the pull request and on `main`; the base-branch checker ran for the first time.
 - [x] Step 1: environment `lab` created by Claude through the API at the owner's request, 2026-12-15. Settings gate: PASS. `prevent_self_review` is off on purpose: the owner is the only reviewer.
 - [x] Step 2: the owner applied `bootstrap/ci`: 9 added (`docs/evidence/apply-log.md`).
@@ -437,7 +438,7 @@ Progress (scratch branch `scratch/phase-5-negative-tests`, pull request #8; evid
 
 ### Phase 6 — CodeBuild experiment (Claude 60 min, owner 45 min)
 1. **Gate.** Owner: `$env:AWS_PROFILE = "tf-admin"; .\tools\probe.ps1; Remove-Item Env:AWS_PROFILE` → `03-throwaway-build.txt`. If it fails with "Cannot have more than 0 builds in queue" (exit code 2): save the error, optionally open a support case under "Account and billing", skip to Phase 7, and record the result in the ADR.
-2. Owner: `codebuild_experiment = "pending"` → apply → console: Developer Tools → Connections → complete the handshake, with the GitHub App installed on **this repository only** → `codebuild_experiment = "connection"` → apply.
+2. Owner: `codebuild_experiment = "pending"` in `bootstrap/ci/terraform.tfvars` (gitignored; every `apply.py` run reads it) → apply → console: Developer Tools → Connections → complete the handshake, with the GitHub App installed on **this repository only** → `codebuild_experiment = "connection"` → apply.
    If `CreateConnection` is refused (U7): save the error. Then create a fine-grained token for this repository with Administration RW, Webhooks RW and Commit statuses RW. Import it with `aws codebuild import-source-credentials` from a prompt, never on the command line and never in Terraform. Set `codebuild_experiment = "pat"` and apply.
 3. Claude: `codebuild-experiment.yml` (`workflow_dispatch` and `pull_request`). It runs on `codebuild-rl-ci-cb-${{ github.run_id }}-${{ github.run_attempt }}`, gets the account ID from `aws sts get-caller-identity` with `::add-mask::` first, runs the masked lab plan into the job summary, and reports whether `CODEBUILD_BUILD_ID` is set, with `[ -n "${CODEBUILD_BUILD_ID:-}" ] && echo set` (U3). It never lists the environment: the checker refuses `env`. The job guard is `github.event_name != 'pull_request' || <fork guard>`, so the dispatch run is not skipped. Run it twice: dispatch and pull request.
 4. **Test C-1, foreign actor** (second account, owner). The second account of test O-4 opens a pull request from a fork. Its workflow, named `codebuild-experiment`, has one job that only prints, on `runs-on: codebuild-rl-ci-cb-…`.
@@ -452,6 +453,24 @@ Progress (scratch branch `scratch/phase-5-negative-tests`, pull request #8; evid
 7. **Teardown.** Delete `codebuild-experiment.yml` through a pull request. Owner: `codebuild_experiment = "off"` → apply; uninstall the GitHub App in the GitHub settings, or delete the imported token. Claude checks with `aws codebuild list-projects`, `list-source-credentials` and `codeconnections list-connections`.
 
 **Checkpoint:** every U question of section 8 has an answer or a recorded "could not test". Nothing of the experiment is left in AWS or GitHub.
+
+**Progress (2026-12-16):**
+- Step 1, gate: **GO**. Probe 3 ran one build on `ARM_CONTAINER` small: `SUCCEEDED` in 5 s, billed as 1 minute. Its clean-up reported nothing left, and a read-only check confirmed it: no role under `/rl/probe/`, no CodeBuild project, no `/aws/codebuild/` log group, no connection, no source credential (`docs/evidence/ci-probe/03-throwaway-build.txt`).
+- `bootstrap/ci/experiment.tf` written for step 2, with `var.codebuild_experiment` (default `off`):
+  - `pending`: the connection `rl-ci-cb-github`, the role `rl-ci-cb` and the log group `/aws/codebuild/rl-ci-cb` (7 days);
+  - `connection`: plus the project `rl-ci-cb` (R1, source auth `CODECONNECTIONS` with its own connection) and the webhook (W1, every pattern anchored);
+  - `pat`: role, log group, project and webhook, no connection.
+- `rl-ci-cb` trusts CodeBuild for its own project only, the trust shape probe 3 used. Its policies:
+  - `state`: the lab state lock;
+  - `read`: reading the lab;
+  - `runner`: its own build logs, plus `codeconnections:GetConnection` and `GetConnectionToken` on its own connection, the two actions the CodeBuild documentation lists for a GitHub App connection;
+  - `guardrails`: those of the OIDC roles, except that `rl-ci-cb` is denied every connection action but those two. The OIDC roles keep their Deny on every connection action, so their policies do not change.
+- `tests/experiment.tftest.hcl` checks every mode with a mocked provider. `verify.ps1` adds `rl-ci-cb` and its connection while they exist.
+- Checked without changing anything:
+  - `plan -lock=false` with `default`: `pending` adds 7 resources and `connection` 9, both with 0 to change, so the live OIDC roles stay as they are;
+  - `verify.ps1` on the live roles, with the new checks: 138 checks, 0 failed (`docs/evidence/policy-check/verify-2026-12-16.txt`);
+  - tflint and trivy with the experiment switched on (`connection` and `pat`): clean. Without its `#trivy:ignore`, trivy reports AWS-0017 on the new log group.
+- Next, owner: step 2.
 
 ### Phase 7 — ADR, README, understanding check (45 min)
 - ADR 0001, written as a comparison with the evidence of Phases 5–6:

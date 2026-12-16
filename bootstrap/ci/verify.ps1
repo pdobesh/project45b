@@ -3,7 +3,8 @@
   Checks the permissions of the pipeline roles with the IAM policy simulator (read-only).
 
 .DESCRIPTION
-  Runs after the owner applied bootstrap/ci. For every role under /rl/ci/ it simulates:
+  Runs after the owner applied bootstrap/ci. For every role under /rl/ci/ it simulates (rl-ci-cb
+  only while the CodeBuild experiment of Phase 6 exists):
     - every changing action on what bootstrap/ci owns (the roles, the OIDC provider, its state,
       the CodeBuild runner of Phase 6) and expects explicitDeny;
     - the lab actions, and expects allowed only where PLAN.md section 5 grants them.
@@ -27,16 +28,27 @@ $account = (& aws sts get-caller-identity --profile $Profile --query Account --o
 if ($LASTEXITCODE -ne 0 -or $account -notmatch '^\d{12}$') { throw "No AWS identity for profile $Profile." }
 
 $bucket = "arn:aws:s3:::tfstate-$account-$Region"
-$roles = @("rl-ci-plan", "rl-ci-apply")
+# rl-ci-cb exists only during Phase 6. list-roles does not fail when it is absent.
+$present = @(& aws iam list-roles --profile $Profile --path-prefix /rl/ci/ --query "Roles[].RoleName" --output json | ConvertFrom-Json)
+if ($LASTEXITCODE -ne 0) { throw "list-roles failed." }
+$roles = @("rl-ci-plan", "rl-ci-apply") + @($present | Where-Object { $_ -eq "rl-ci-cb" })
 $roleArn = @{}
-foreach ($r in $roles) { $roleArn[$r] = "arn:aws:iam::${account}:role/rl/ci/$r" }
+foreach ($r in @("rl-ci-plan", "rl-ci-apply", "rl-ci-cb")) { $roleArn[$r] = "arn:aws:iam::${account}:role/rl/ci/$r" }
+
+# The experiment's own connection, if it exists.
+$connection = (& aws codeconnections list-connections --profile $Profile --region $Region --provider-type-filter GitHub `
+    --query "Connections[?ConnectionName=='rl-ci-cb-github'].ConnectionArn | [0]" --output text).Trim()
+if ($LASTEXITCODE -ne 0) { throw "list-connections failed." }
+$otherConnection = "arn:aws:codeconnections:${Region}:${account}:connection/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
 $D = "explicitDeny"; $A = "allowed"; $N = "implicitDeny"
-$both = @{ "rl-ci-plan" = $D; "rl-ci-apply" = $D }
-$applyOnly = @{ "rl-ci-plan" = $N; "rl-ci-apply" = $A }
-$planOnly = @{ "rl-ci-plan" = $A; "rl-ci-apply" = $N }
-$bothAllowed = @{ "rl-ci-plan" = $A; "rl-ci-apply" = $A }
-$neither = @{ "rl-ci-plan" = $N; "rl-ci-apply" = $N }
+function Expect([string]$Plan, [string]$Apply, [string]$Cb) { @{ "rl-ci-plan" = $Plan; "rl-ci-apply" = $Apply; "rl-ci-cb" = $Cb } }
+$both = Expect $D $D $D            # every role: explicitly denied
+$applyOnly = Expect $N $A $N
+$planOnly = Expect $A $N $N
+$bothAllowed = Expect $A $A $A     # reading the lab and using the state lock: every role
+$neither = Expect $N $N $N
+$runnerOnly = Expect $N $N $A
 
 # Each check: actions, one resource, expected decision per role, optional s3:prefix.
 $checks = @(
@@ -46,6 +58,8 @@ $checks = @(
        Resource = $roleArn["rl-ci-apply"]; Expect = $both },
     @{ Actions = "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "sts:AssumeRole"
        Resource = $roleArn["rl-ci-plan"]; Expect = $both },
+    @{ Actions = "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:PassRole"
+       Resource = $roleArn["rl-ci-cb"]; Expect = $both },
     @{ Actions = "iam:CreateRole"; Resource = "arn:aws:iam::${account}:role/rl/ci/rl-ci-new"; Expect = $both },
     @{ Actions = "iam:UpdateOpenIDConnectProviderThumbprint", "iam:DeleteOpenIDConnectProvider",
                  "iam:AddClientIDToOpenIDConnectProvider", "iam:RemoveClientIDFromOpenIDConnectProvider",
@@ -59,10 +73,15 @@ $checks = @(
     @{ Actions = "codebuild:ImportSourceCredentials", "codebuild:DeleteSourceCredentials"; Resource = "*"; Expect = $both },
     # CreateConnection has no connection ARN yet: the simulator matches it only against "*".
     @{ Actions = "codeconnections:CreateConnection", "codestar-connections:CreateConnection"; Resource = "*"; Expect = $both },
-    @{ Actions = "codeconnections:GetConnectionToken", "codeconnections:UseConnection", "codeconnections:DeleteConnection"
-       Resource = "arn:aws:codeconnections:${Region}:${account}:connection/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"; Expect = $both },
+    @{ Actions = "codeconnections:UseConnection", "codeconnections:DeleteConnection", "codeconnections:UpdateConnectionInstallation"
+       Resource = $otherConnection; Expect = $both },
+    # rl-ci-cb has no explicit Deny on these two: they are allowed on its own connection only.
+    @{ Actions = "codeconnections:GetConnection", "codeconnections:GetConnectionToken"
+       Resource = $otherConnection; Expect = (Expect $D $D $N) },
     @{ Actions = "logs:DeleteLogGroup", "logs:PutRetentionPolicy"
        Resource = "arn:aws:logs:${Region}:${account}:log-group:/aws/codebuild/rl-ci-cb"; Expect = $both },
+    @{ Actions = "logs:CreateLogStream", "logs:PutLogEvents"
+       Resource = "arn:aws:logs:${Region}:${account}:log-group:/aws/codebuild/rl-ci-cb:log-stream:x"; Expect = $runnerOnly },
     @{ Actions = "s3:BypassGovernanceRetention"; Resource = "$bucket/project45b/lab/terraform.tfstate"; Expect = $both },
 
     # --- the lab: only rl-ci-apply changes it ---
@@ -87,6 +106,12 @@ $checks = @(
     @{ Actions = "s3:ListBucket"; Resource = $bucket; Prefix = "project45b/"; Expect = $neither },
     @{ Actions = "s3:ListBucket"; Resource = $bucket; Prefix = "project45b/bootstrap-ci/"; Expect = $neither }
 )
+if ($connection -and $connection -ne "None") {
+    $checks += @{ Actions = "codeconnections:GetConnection", "codeconnections:GetConnectionToken"
+                  Resource = $connection; Expect = (Expect $D $D $A) }
+    $checks += @{ Actions = "codeconnections:UseConnection", "codeconnections:DeleteConnection", "codeconnections:TagResource"
+                  Resource = $connection; Expect = $both }
+}
 
 $lines = New-Object System.Collections.Generic.List[string]
 $failed = 0

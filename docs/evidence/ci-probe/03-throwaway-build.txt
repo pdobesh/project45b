@@ -1,0 +1,72 @@
+# Probe 3: throwaway CodeBuild build (tools/probe.ps1)
+# Run: 2026-12-16T15:06:45Z by arn:aws:iam::<account-id>:user/tf-admin, region eu-north-1
+
+Verdict: GO: the account can run CodeBuild builds on ARM small.
+Project: rl-ci-probe, NO_SOURCE, ARM_CONTAINER, BUILD_GENERAL1_SMALL, aws/codebuild/amazonlinux-aarch64-standard:3.0, privileged mode off
+Role: /rl/probe/rl-ci-probe, trusted by codebuild.amazonaws.com with aws:SourceArn = the project
+
+Build: rl-ci-probe:f250ee46-2976-461e-9e7e-3cbd9d340e6e
+Status: SUCCEEDED
+Environment: ARM_CONTAINER, BUILD_GENERAL1_SMALL, aws/codebuild/amazonlinux-aarch64-standard:3.0
+Duration: 5 s from start to end; billed as 1 minute(s)
+Phases:
+  SUBMITTED          SUCCEEDED  0 s
+  QUEUED             SUCCEEDED  0 s
+  PROVISIONING       SUCCEEDED  3 s
+  DOWNLOAD_SOURCE    SUCCEEDED  0 s
+  INSTALL            SUCCEEDED  0 s
+  PRE_BUILD          SUCCEEDED  0 s
+  BUILD              SUCCEEDED  0 s
+  POST_BUILD         SUCCEEDED  0 s
+  UPLOAD_ARTIFACTS   SUCCEEDED  0 s
+  FINALIZING         SUCCEEDED  0 s
+  COMPLETED                     
+Build log:
+  [Container] 2026/12/16 15:07:46.067134 Running on CodeBuild On-demand
+  [Container] 2026/12/16 15:07:46.067210 Waiting for agent ping
+  [Container] 2026/12/16 15:07:47.202389 Waiting for DOWNLOAD_SOURCE
+  [Container] 2026/12/16 15:07:47.341720 Phase is DOWNLOAD_SOURCE
+  [Container] 2026/12/16 15:07:47.343084 CODEBUILD_SRC_DIR=/codebuild/output/src3796060596/src
+  [Container] 2026/12/16 15:07:47.343236 YAML location is /codebuild/readonly/buildspec.yml
+  [Container] 2026/12/16 15:07:47.345311 Processing environment variables
+  [Container] 2026/12/16 15:07:47.424337 No runtime version selected in buildspec.
+  [Container] 2026/12/16 15:07:47.442891 Moving to directory /codebuild/output/src3796060596/src
+  [Container] 2026/12/16 15:07:47.442913 Cache is not defined in the buildspec
+  [Container] 2026/12/16 15:07:47.471090 Skip cache due to: no paths specified to be cached
+  [Container] 2026/12/16 15:07:47.471456 Registering with agent
+  [Container] 2026/12/16 15:07:47.498938 Phases found in YAML: 1
+  [Container] 2026/12/16 15:07:47.498958  BUILD: 1 commands
+  [Container] 2026/12/16 15:07:47.499498 Phase complete: DOWNLOAD_SOURCE State: SUCCEEDED
+  [Container] 2026/12/16 15:07:47.499515 Phase context status code:  Message:
+  [Container] 2026/12/16 15:07:47.582866 Entering phase INSTALL
+  [Container] 2026/12/16 15:07:47.613425 Phase complete: INSTALL State: SUCCEEDED
+  [Container] 2026/12/16 15:07:47.613445 Phase context status code:  Message:
+  [Container] 2026/12/16 15:07:47.646406 Entering phase PRE_BUILD
+  [Container] 2026/12/16 15:07:47.649076 Phase complete: PRE_BUILD State: SUCCEEDED
+  [Container] 2026/12/16 15:07:47.649091 Phase context status code:  Message:
+  [Container] 2026/12/16 15:07:47.682372 Entering phase BUILD
+  [Container] 2026/12/16 15:07:47.713309 Running command echo ok
+  ok
+  [Container] 2026/12/16 15:07:47.721367 Phase complete: BUILD State: SUCCEEDED
+  [Container] 2026/12/16 15:07:47.721382 Phase context status code:  Message:
+  [Container] 2026/12/16 15:07:47.752005 Entering phase POST_BUILD
+  [Container] 2026/12/16 15:07:47.754817 Phase complete: POST_BUILD State: SUCCEEDED
+  [Container] 2026/12/16 15:07:47.754833 Phase context status code:  Message:
+  [Container] 2026/12/16 15:07:47.796908 Set report auto-discover timeout to 5 seconds
+  [Container] 2026/12/16 15:07:47.796944 Expanding base directory path:  .
+  [Container] 2026/12/16 15:07:47.798761 Assembling file list
+  [Container] 2026/12/16 15:07:47.798771 Expanding .
+  [Container] 2026/12/16 15:07:47.800539 Expanding file paths for base directory .
+  [Container] 2026/12/16 15:07:47.800549 Assembling file list
+  [Container] 2026/12/16 15:07:47.800552 Expanding **/*
+  [Container] 2026/12/16 15:07:47.802416 No matching auto-discover report paths found
+  [Container] 2026/12/16 15:07:47.802432 Report auto-discover file discovery took 0.005524 seconds
+  [Container] 2026/12/16 15:07:47.802529 Phase complete: UPLOAD_ARTIFACTS State: SUCCEEDED
+  [Container] 2026/12/16 15:07:47.802538 Phase context status code:  Message:
+
+Cleanup:
+  delete project: done
+  delete log group: done
+  delete role policy: done
+  delete role: done
+  nothing left behind

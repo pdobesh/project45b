@@ -51,3 +51,14 @@ variable "state_key_prefix" {
   type        = string
   default     = "project45b"
 }
+
+variable "codebuild_experiment" {
+  description = "PLAN.md Phase 6 (decision L1): off, pending (connection, role, log group), connection (adds the runner project and its webhook after the console handshake), pat (token fallback, no connection)."
+  type        = string
+  default     = "off"
+
+  validation {
+    condition     = contains(["off", "pending", "connection", "pat"], var.codebuild_experiment)
+    error_message = "codebuild_experiment is one of off, pending, connection, pat."
+  }
+}
