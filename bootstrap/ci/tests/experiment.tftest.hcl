@@ -180,8 +180,11 @@ run "connection_adds_the_runner_project" {
           ]
         },
         {
-          sid      = "OwnConnection"
-          action   = ["codeconnections:GetConnection", "codeconnections:GetConnectionToken"]
+          sid = "OwnConnection"
+          action = [
+            "codeconnections:GetConnection", "codeconnections:GetConnectionToken",
+            "codestar-connections:GetConnection", "codestar-connections:GetConnectionToken",
+          ]
           resource = "arn:aws:codeconnections:eu-north-1:123456789012:connection/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
         },
       ]
@@ -257,11 +260,14 @@ run "runner_role_stays_read_only" {
     condition = anytrue([
       for s in jsondecode(aws_iam_role_policy.cb["rl-ci-cb/guardrails"].policy).Statement :
       s.Sid == "DenyConnectionsExceptOwnUse" && s.Effect == "Deny" && s.Resource == "*"
-      && contains(s.Action, "codestar-connections:*") && contains(s.Action, "codeconnections:Use*")
-      && contains(s.Action, "codeconnections:Create*") && contains(s.Action, "codeconnections:Delete*")
-      && !contains(s.Action, "codeconnections:*")
+      && alltrue(flatten([
+        for prefix in ["codeconnections", "codestar-connections"] : [
+          for a in ["Create*", "Delete*", "Update*", "Use*", "Pass*", "GetIndividualAccessToken"] : contains(s.Action, "${prefix}:${a}")
+        ]
+      ]))
+      && alltrue([for a in s.Action : !endswith(a, ":*") && !strcontains(a, "GetConnection")])
     ])
-    error_message = "rl-ci-cb is denied every connection change; only GetConnection and GetConnectionToken stay open."
+    error_message = "rl-ci-cb is denied every connection change under both prefixes; only GetConnection and GetConnectionToken stay open."
   }
 }
 

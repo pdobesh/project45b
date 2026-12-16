@@ -470,7 +470,12 @@ Progress (scratch branch `scratch/phase-5-negative-tests`, pull request #8; evid
   - `plan -lock=false` with `default`: `pending` adds 7 resources and `connection` 9, both with 0 to change, so the live OIDC roles stay as they are;
   - `verify.ps1` on the live roles, with the new checks: 138 checks, 0 failed (`docs/evidence/policy-check/verify-2026-12-16.txt`);
   - tflint and trivy with the experiment switched on (`connection` and `pat`): clean. Without its `#trivy:ignore`, trivy reports AWS-0017 on the new log group.
-- Next, owner: step 2.
+- Step 2, owner (2026-12-16), first part:
+  - **`pending` applied**: 7 resources. `CreateConnection` was allowed (U7: yes).
+  - **Handshake:** the console of this account (the Free plan's "new AWS experience") does not offer Developer Tools → Connections in its menus. Its assistant pointed to "activate advanced features" instead. That needs the paid plan first, removes the spend limit and cannot be reversed, so the owner did not do it. The page itself opened through its direct URL (`…/codesuite/settings/connections?region=eu-north-1`), and the handshake worked there. The connection is `AVAILABLE`, with the GitHub App installed by the owner.
+  - **First `connection` apply failed.** `CreateProject` returned `OAuthProviderException: User is not authorized to access connection`. CloudTrail showed why: CodeBuild had assumed `rl-ci-cb` and called **`codestar-connections:GetConnection`**, the old service prefix, on the new `codeconnections` ARN. The role's guardrail denied `codestar-connections:*`. Nothing was created; the apply log records the failure.
+  - **Fix:** `rl-ci-cb` now has the two reads under both prefixes, and its Deny lists the changing actions under both prefixes. The CodeBuild documentation names only the `codeconnections:` actions, so this finding goes into the ADR.
+- Next, owner: apply `connection` again (2 to add, 2 policies to change).
 
 ### Phase 7 — ADR, README, understanding check (45 min)
 - ADR 0001, written as a comparison with the evidence of Phases 5–6:
@@ -537,7 +542,7 @@ Progress (branch `phase-8-drift`):
 | U3 | Is `CODEBUILD_BUILD_ID` visible to workflow steps? | Phase 6, step 3 | Record it |
 | U4 | Do webhook deliveries appear under `repos/…/hooks` with the GitHub App link? | `gh api repos/pdobesh/project45b/hooks` in Phase 6 | Evidence comes from the App's delivery page (screenshot) and from the build list |
 | U6 | How long does a job that no runner takes wait before GitHub fails it? | Phase 6, test C-1 | Cancel by hand; note the time |
-| U7 | Is `CreateConnection` allowed on the Free plan? | Phase 6, step 2 | Token fallback, error saved |
+| U7 | Is `CreateConnection` allowed on the Free plan? | **Answered in Phase 6: yes** (2026-12-16). The console of the Free plan's new experience hides the Connections page, but its direct URL works for the handshake | Token fallback, error saved |
 | U8 | Which prefix does the S3 backend list during `init`, and what does `GetObject` of the not yet existing lab state return when `ListBucket` has a prefix condition? | **Answered in Phase 3.** The listing, from the source: `<workspace_key_prefix>/`, now `project45b/lab/env:/`. The read uses `HeadObject`. The first run got **404**, so "no state yet" works with the prefix condition | Listing: set `workspace_key_prefix = "project45b/lab/env:"` in the lab backend, so every listed prefix stays under `project45b/lab/`. A 403 instead of 404 on the missing state: record it, then decide between a `Null` condition on `s3:prefix` and creating the state with the first owner apply |
 
 ---
