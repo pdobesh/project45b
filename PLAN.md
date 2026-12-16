@@ -8,8 +8,9 @@ written for: accounts that cannot have an OIDC provider. The experiment includes
 of the brief, and it is removed again when they are done.
 
 Status: Phases 0–4 done (2026-12-16); variant C chosen by the owner on 2026-12-15 (section 1c).
-Now: Phase 5. The negative tests O-1 to O-3 and two Q4 checks were all refused on 2026-12-16. Test
-O-4 (a fork, owner's second account) and the settings screenshots (owner) are left.
+Phase 5: the negative tests O-1 to O-3 and two Q4 checks were all refused on 2026-12-16. Test O-4 (a
+fork, owner's second account) and the settings screenshots (owner) are left. Phase 8 (weekly drift
+check) done on 2026-12-16. Next: Phase 6 (owner gate, probe 3), then Phase 7.
 Working folder: `C:\pokusy\project45b`.
 Repository: `pdobesh/project45b`, **public**. On the GitHub free plan, environment protection rules
 need a public repository.
@@ -475,7 +476,11 @@ Progress (branch `phase-8-drift`):
   - `test_drift_issue.py` checks the outcomes, the foreign marker, paging, masking, the refusals, and that a failed API call does not print the token.
   - `test_drift_workflow.py` checks the triggers, the plan role only, a normal plan with no apply or upload, and that only the issue step gets the token.
   - Six deliberate faults in a copy of `drift.yml` were each refused by `check_workflows.py`: the apply role, the token in the job's `env:`, `id-token` at workflow level, a `pull_request` trigger, the plan output to the log, and a second `contents`.
-- [ ] After the merge, the first run by `workflow_dispatch`: expected "No changes" and no issue.
+- [x] Merged as `7f75229` (pull request #10).
+  - The first run, by `workflow_dispatch` (run 49812273711, on 2026-12-16), assumed `rl-ci-plan` through statement `Main`, with `job_workflow_ref = pdobesh/project45b/.github/workflows/drift.yml@refs/heads/main` and `event_name = workflow_dispatch`.
+  - It planned "No changes", and `drift_issue.py` reported "No drift and no open drift issue: nothing sent". There are 0 issues by `github-actions[bot]`.
+  - Its log (367 lines) holds no 12-digit number, no JWT, no token and no email address.
+  - The `terraform-apply` run of the same merge skipped `apply` again.
 
 ---
 
