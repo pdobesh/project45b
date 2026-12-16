@@ -10,6 +10,10 @@ name: codebuild-experiment
 # the state lock, nothing more. There is no OIDC here and no `id-token` permission.
 #
 # Two runs are planned: one from the pull request that adds this file, one by dispatch on main.
+# Test C-2 (PLAN.md U2) is the next dispatch on main: the job `gate` waits for the approval in
+# environment lab, so its "queued" event reaches the webhook only after it. Who is the sender of that
+# event? On a pull request, lab refuses the branch (as in test O-1), so `gate` fails there before any
+# runner is requested.
 
 on:
   workflow_dispatch:
@@ -79,3 +83,19 @@ jobs:
             python3 tools/mask.py "$RUNNER_TEMP/tf.log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Test C-2. Prints only: no checkout, no AWS call, no secret. Environment lab has no secrets and
+  # accepts main only.
+  gate:
+    name: C-2 environment gate (lab) on CodeBuild
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    environment: lab
+    runs-on: codebuild-rl-ci-cb-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Report
+        run: |
+          echo "C-2: this job ran on the CodeBuild runner after the approval in environment lab."
+          if [ -n "${CODEBUILD_BUILD_ID:-}" ]; then echo "CODEBUILD_BUILD_ID: set"; else echo "CODEBUILD_BUILD_ID: not set"; fi
