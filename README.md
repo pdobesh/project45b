@@ -16,7 +16,9 @@ provider. So this repository does both (PLAN.md, variant C):
 The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phases 0–3 done: pull requests get a
 masked plan comment ([first run](docs/evidence/ci-runs/2026-12-15-first-plan-run.md)). Phase 4: a
 merge to `main` plans, waits for the owner's approval in `lab` and applies the checked plan file
-([first apply](docs/evidence/ci-runs/2026-12-15-first-apply-run.md)).
+([first apply](docs/evidence/ci-runs/2026-12-15-first-apply-run.md)). An unchanged lab skips the apply.
+Phase 5: the trust and the environment refused every wrong branch, subject and workflow, and the plan
+role cannot change the lab ([negative tests](docs/evidence/negative-tests/2026-12-16-oidc-negative-tests.md)).
 
 | Path | What |
 |---|---|

@@ -7,9 +7,9 @@ the same plan on a single-use runner hosted by AWS CodeBuild. That is the patter
 written for: accounts that cannot have an OIDC provider. The experiment includes the negative tests
 of the brief, and it is removed again when they are done.
 
-Status: Phases 0–3 done (2026-12-15); variant C chosen by the owner on 2026-12-15 (section 1c).
-Now: Phase 4, the apply workflow. Its first run applied the lab on 2026-12-15; the check that an
-unchanged lab skips the apply (C2) is left. The `job_workflow_ref` trust (Q4) is applied and proven.
+Status: Phases 0–4 done (2026-12-16); variant C chosen by the owner on 2026-12-15 (section 1c).
+Now: Phase 5. The negative tests O-1 to O-3 and two Q4 checks were all refused on 2026-12-16. Test
+O-4 (a fork, owner's second account) and the settings screenshots (owner) are left.
 Working folder: `C:\pokusy\project45b`.
 Repository: `pdobesh/project45b`, **public**. On the GitHub free plan, environment protection rules
 need a public repository.
@@ -395,9 +395,11 @@ Progress (branch `phase-4-apply`):
   - Both job summaries hold their records.
   - Afterwards: the three parameters and the log group exist, `plans/` is empty, and a read-only `plan` shows no changes.
   - CloudTrail shows no denied call. The public logs and summaries hold no account ID or token.
-- [ ] The next merge without a lab change shows job `apply` skipped (C2).
+- [x] The next merge without a lab change shows job `apply` skipped (C2).
+  - The merge of pull request #7 (`0b1afad`, evidence only) started run 49782087290. Its plan showed "No changes", it uploaded no plan file, `apply` was skipped, and no approval was requested.
+  - Recorded at the end of the same evidence file.
 
-**Checkpoint:** the job summary holds the apply record; the three parameters and the log group exist; the plan file is gone from `plans/`. *Met on 2026-12-15 (run 49632675359).*
+**Checkpoint:** the job summary holds the apply record; the three parameters and the log group exist; the plan file is gone from `plans/`. *Met on 2026-12-15 (run 49632675359); C2 on 2026-12-16 (run 49782087290).*
 
 ### Phase 5 — OIDC negative tests and evidence (30 min, no second account needed)
 - **Test O-1, wrong branch.** A scratch branch with a job that declares `environment: lab`. GitHub must refuse the deployment (branch policy), so no token with `environment:lab` exists. Save the run.
@@ -407,6 +409,23 @@ Progress (branch `phase-4-apply`):
 - `gh secret list` (only `ACCOUNT_ID`) and `gh variable list` (empty) → `docs/evidence/no-aws-secrets/`.
 - Owner: screenshots of the settings in section 7 → `docs/evidence/github-settings/`.
 - Close the scratch pull requests and delete their branches. `ci` fails on them on purpose (`check_workflows.py`).
+
+Progress (scratch branch `scratch/phase-5-negative-tests`, pull request #8; evidence in `docs/evidence/negative-tests/2026-12-16-oidc-negative-tests.md`):
+- [x] **O-1:** the job with `environment: lab` on the scratch branch never started. GitHub rejected the deployment ("not allowed to deploy to lab due to environment protection rules"), with 0 approvals and no token. Q3 is answered: no.
+- [x] **O-2:** `rl-ci-apply` refused the `pull_request` subject with `AccessDenied`.
+- [x] **O-3:**
+  - Since Q4, `rl-ci-plan` trusts a pull request only in the workflow named `terraform-plan`, so the test was a job added to the scratch branch's `terraform-plan.yml`.
+  - With the plan role assumed, `ssm:PutParameter` and `logs:CreateLogGroup` on the lab both failed with `AccessDeniedException`.
+  - Both calls targeted existing names, so even a wrongly allowed call would have changed nothing.
+- [x] **Q4 checks (extra):** `rl-ci-plan` refused a pull request from another workflow (Q4-a) and a push to another branch (Q4-b).
+- [x] **Control:** the plan job in the same pull request assumed `rl-ci-plan` and planned "No changes".
+- [x] **AWS afterwards:** CloudTrail shows 3 refused `AssumeRoleWithWebIdentity` calls and the 2 refused O-3 calls, and no other changing call. The lab is unchanged.
+- [x] **Public output:** the job logs and the plan comment hold no account ID or token.
+- [x] **Gate:** BLOCK under its workflow rules, on exactly the five intended test conditions. The owner agreed to push.
+- [x] `docs/evidence/no-aws-secrets/2026-12-16.md`: one secret, `ACCOUNT_ID`. No variables, and no secrets or variables in `lab`.
+- [x] Pull request #8 closed, scratch branch deleted.
+- [ ] O-4 (owner, second account). Until it is saved, the owner approves no fork run.
+- [ ] Settings screenshots (owner).
 
 **Checkpoint:** four saved negative results; nothing in AWS changed (CloudTrail shows only the denied calls).
 
@@ -464,7 +483,7 @@ Progress (branch `phase-4-apply`):
 |---|---|---|---|
 | Q1 | Does this repository use the `sub` format with numeric IDs? | Phase 2 (customization endpoint), first plan run | Use the format the claims show; record it |
 | Q2 | Does a fork's pull request get an ID token or the secret? | Phase 5, test O-4 (no fork run is approved before it) | If it gets a token, its `sub` is `…:pull_request`: remove that subject from `rl-ci-plan` at once and plan pull requests without AWS |
-| Q3 | Can a branch other than `main` get the `environment:lab` subject? | Phase 5, test O-1 | Delete `rl-ci-apply`'s trust at once; the environment rule is broken |
+| Q3 | Can a branch other than `main` get the `environment:lab` subject? | **Answered in Phase 5: no.** Test O-1 (2026-12-16): GitHub rejected the deployment of the scratch branch to `lab` before the job started, so no token was requested (`docs/evidence/negative-tests/`) | Delete `rl-ci-apply`'s trust at once; the environment rule is broken |
 | Q4 | Can the trust also pin the workflow file (`job_workflow_ref`)? | **Answered in Phase 3: yes.** STS accepts the condition key (Phase 2). The first plan run showed that a plain workflow's token carries `job_workflow_ref = pdobesh/project45b/.github/workflows/terraform-plan.yml@refs/pull/3/merge` (`docs/evidence/ci-runs/`). Decision O2:<br>- `rl-ci-apply` and the `main` statement of `rl-ci-plan` pin the file at `refs/heads/main`;<br>- the pull request statement keeps `workflow = terraform-plan`, because there the branch's own file runs | Without it, any workflow on `main` that names `lab` gets the apply role after approval. The owner's review of workflow changes is then the control; the ADR says so |
 | U1 | Does `ACTOR_ACCOUNT_ID` filter workflow-job-queued events? | Phase 6, test C-1 (a) | The experiment role is read-only, so nothing is changed. Record it: that design would need another control |
 | U2 | Who is `sender` of a job queued after an approval (fork run, environment)? | Phase 6, tests C-1 and C-2 | If it is the approver, approving a fork run hands over the runner role. The rule in section 7 becomes the control, and the ADR says so |
@@ -482,8 +501,8 @@ Progress (branch `phase-4-apply`):
 |---|---|
 | A pull request shows `ci` and a masked plan comment | Phase 3; link in the README |
 | A merge waits for approval in `lab`, then applies the saved plan; the record is in the job summary | Phase 4: `docs/evidence/ci-runs/2026-12-15-first-apply-run.md` (`apply_record.py` output, hash check in the job log) |
-| No AWS credential in GitHub | `docs/evidence/no-aws-secrets/`: one secret, `ACCOUNT_ID`; no variables |
-| Negative tests saved | `docs/evidence/negative-tests/`: O-1 to O-4 (Phase 5), C-1 and C-2 (Phase 6) |
+| No AWS credential in GitHub | `docs/evidence/no-aws-secrets/2026-12-16.md`: one secret, `ACCOUNT_ID`; no variables |
+| Negative tests saved | `docs/evidence/negative-tests/`: O-1 to O-3 and Q4-a/Q4-b in `2026-12-16-oidc-negative-tests.md`; O-4 (Phase 5, owner), C-1 and C-2 (Phase 6) still open |
 | `rl-ci-apply` cannot change any resource of `bootstrap/ci/` | `docs/evidence/policy-check/` (`verify.ps1`) and `terraform test` |
 | Build minutes and cost of the experiment | README table from `tools/build_minutes.py` |
 | The experiment left nothing behind | Phase 6 teardown output |
