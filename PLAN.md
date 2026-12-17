@@ -487,7 +487,13 @@ Progress (scratch branch `scratch/phase-5-negative-tests`, pull request #8; evid
 - Step 3: `codebuild-experiment.yml` written. It uses the secret `ACCOUNT_ID` for the backend bucket, like the other workflows (decision S2), instead of reading the account ID with `sts get-caller-identity`. Its first run is the pull request that adds it.
 - Step 3, runs (2026-12-16): the pull request run of PR #15 and a dispatch run on `main` both succeeded. Each was one build of 36–37 s, started by the webhook about a second after the job was queued, as role `rl-ci-cb`, and planned the lab with "No changes". U3 and U4 are answered. The webhook's deliveries show that jobs of other workflows by the same actor start nothing (`docs/evidence/ci-runs/2026-12-16-codebuild-runner-runs.md`).
 - For test C-2, `codebuild-experiment.yml` gets a second job, `gate`, in environment `lab` on the runner label. It only prints. The checker allows a job with AWS access on `pull_request` no other condition than the fork guard, so `gate` runs on every dispatch. On a pull request, `lab` refuses the branch before a runner is requested (as in test O-1).
-- Next, owner: tests C-1 and C-2.
+- Finding, `GetConnectionToken` (2026-12-17). The overnight security review flagged that every runner step holds the credentials of `rl-ci-cb`, and the role may call `GetConnectionToken` on its connection, which vends a token of the GitHub App (repository administration and webhooks). This permission cannot be dropped:
+  - CloudTrail shows CodeBuild itself calling `codeconnections:GetConnectionToken` with the role (user agent `Coral/Netty4`, AWS addresses), at the start of each build (session `AWSCodeBuild-<build id>`) and when a webhook event is handled. That is how it gets the runner registration token.
+  - The CodeBuild guide (GitHub App connections, step 2) asks for `GetConnection` and `GetConnectionToken` on the project role.
+  - The AWS CLI has no `get-connection-token` command, so a step would need a hand-signed request to an undocumented API. That was not tried, so it counts as possible.
+
+  So code that runs on the runner may be able to act with the App's rights on this repository. The controls are the ones in front of the runner: fork approval, the webhook's actor and workflow filters, and the App installed on this repository only. Keep the experiment short and approve no fork run except the reviewed C-1 run. For the ADR: a CodeBuild-hosted runner gives every step a role that can reach the GitHub App token. OIDC on a GitHub-hosted runner has no such path.
+- Next, owner: confirm that the GitHub App is installed on this repository only, then tests C-1 and C-2.
 
 ### Phase 7 — ADR, README, understanding check (45 min)
 - ADR 0001, written as a comparison with the evidence of Phases 5–6:
