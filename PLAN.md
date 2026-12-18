@@ -493,7 +493,9 @@ Progress (scratch branch `scratch/phase-5-negative-tests`, pull request #8; evid
   - The AWS CLI has no `get-connection-token` command, so a step would need a hand-signed request to an undocumented API. That was not tried, so it counts as possible.
 
   So code that runs on the runner may be able to act with the App's rights on this repository. The controls are the ones in front of the runner: fork approval, the webhook's actor and workflow filters, and the App installed on this repository only. Keep the experiment short and approve no fork run except the reviewed C-1 run. For the ADR: a CodeBuild-hosted runner gives every step a role that can reach the GitHub App token. OIDC on a GitHub-hosted runner has no such path.
-- Next, owner: confirm that the GitHub App is installed on this repository only, then tests C-1 and C-2.
+- Test C-2 (2026-12-18): done, see the evidence file. A job waiting for a reviewer sends `waiting` and `queued` events at once and CodeBuild starts nothing for them (its answer names the deployment status). The build starts on the `queued` event after the approval. All senders were the owner, who dispatched and approved, so U2 stays open for C-1.
+- GitHub App scope: the owner's screenshot of the installation page shows `project45b` in the list of selected repositories; the radio button was cut off.
+- Next, owner: test C-1 (second account), or record it as not testable; then the teardown.
 
 ### Phase 7 — ADR, README, understanding check (45 min)
 - ADR 0001, written as a comparison with the evidence of Phases 5–6:
