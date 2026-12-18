@@ -516,6 +516,11 @@ Progress (scratch branch `scratch/phase-5-negative-tests`, pull request #8; evid
 
 **Checkpoint:** every acceptance check of section 9 has its file.
 
+Progress (2026-12-18):
+- [x] `docs/adr/0001-ci-identity-oidc-vs-codebuild.md`: decision (OIDC), the measured comparison with the CodeBuild runner, what the account still allows around both, what was not done.
+- [x] README: status, build minutes and cost (7 billed minutes of 100 free), the understanding check answers (section 11, with the evidence).
+- Open, owner: tests O-4 and C-1 (second GitHub account), and the decision on the long-lived keys of the earlier project. The acceptance rows for O-4, C-1 and C-2 in section 9 stay as they are: C-2 is done, the others are open.
+
 ### Phase 8 — SHOULD (30 min)
 - `drift.yml`: weekly (`schedule`), `rl-ci-plan`. A scheduled run on `main` carries the `ref:refs/heads/main` subject. It runs `plan -refresh-only -detailed-exitcode` and puts the masked text into one issue through `tools/drift_issue.py` (a job with AWS access may not run `gh` or `actions/github-script`). `issues: write` only in that job.
 
