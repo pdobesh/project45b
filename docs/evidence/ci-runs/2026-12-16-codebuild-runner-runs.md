@@ -57,3 +57,28 @@ So the `WORKFLOW_NAME` filter works: jobs of other workflows by the same actor s
 `GITHUB_WRITE`, `GITHUB_MAINTAIN`, `GITHUB_ADMIN`. Terraform did not set this; it is CodeBuild's
 default. The owner's own pull request run was not held back. Test C-1 shows whether it holds back a
 workflow job from a fork.
+
+## Test C-2: a job in environment `lab` on the runner (2026-12-18)
+
+Run 50290839405, `workflow_dispatch` on `main` by the owner, commit `078d4a8`. Jobs `plan` and `gate`
+(`environment: lab`, same runner label).
+
+| Time (UTC) | Webhook event (job) | Sender | CodeBuild's answer |
+|---|---|---|---|
+| 12:00:33 | `queued` (`plan`) | `pdobesh` (354404008) | build started (`rl-ci-cb:f5d91b8c…`) |
+| 12:00:34, 12:00:35 | `waiting` (`gate`), twice | `pdobesh` | "No build triggered on specified workflow job action: waiting" |
+| 12:00:36 | `queued` (`gate`) | `pdobesh` | "No build triggered … Deployment status is not 'queued'" |
+| 12:00:47, 12:01:07 | `in_progress`, `completed` (`plan`) | `pdobesh` | no build |
+| 13:37:38 | `queued` (`gate`), after the owner's approval | `pdobesh` | build started (`rl-ci-cb:2859f254…`) |
+| 13:37:55, 13:37:58 | `in_progress`, `completed` (`gate`) | `pdobesh` | no build |
+
+Findings:
+- GitHub sends `waiting` and a first `queued` event for a job that waits for a reviewer, at once. CodeBuild
+  looks at the deployment status and starts nothing until the approval. The first expectation (no
+  event until the approval) was wrong, the outcome (no build before the approval) is right.
+- After the approval a second `queued` event starts the build, 17 s later `gate` ran on the runner
+  (`CODEBUILD_BUILD_ID` set) and finished in 5 s. Build 19 s, billed as 1 minute.
+- Approval record: `approved by pdobesh, comment "C-2"`.
+- **U2 is not decided by this test.** The dispatcher and the approver were the same person, and
+  every `sender` is that person. Test C-1 (a fork run approved by the owner) has to show whether the
+  `sender` of the post-approval event is the owner or the fork's author.
