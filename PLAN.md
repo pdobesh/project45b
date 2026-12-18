@@ -502,7 +502,12 @@ Progress (scratch branch `scratch/phase-5-negative-tests`, pull request #8; evid
 
   The ADR says so and keeps the rule of section 7: approve no fork run. The pull request guard of the job and the fork approval setting are the only controls that were seen working, and the second one is the owner's click.
 - Step 6, `tools/build_minutes.py` (2026-12-18): the six builds of `rl-ci-cb` ran 19–39 s each and are billed as 1 minute each, 6 minutes in total (`docs/evidence/ci-runs/2026-12-18-billed-minutes.txt`), plus 1 minute of the probe build. The free tier is 100 minutes a month and covers ARM small. The Price List API returns no CodeBuild products and the pricing page names no figure for arm1.small, so no price is calculated. Cost Explorer shows no CodeBuild cost for December.
-- Next, owner: the teardown. Claude first: the pull request that deletes `codebuild-experiment.yml`.
+- Step 7, teardown, started (2026-12-18): the pull request that deletes `codebuild-experiment.yml`. The checker keeps its rules for the workflow (its tests use them) and `bootstrap/ci/experiment.tf` stays with the default mode `off`, as the record of the experiment.
+- Next, owner:
+  1. `codebuild_experiment = "off"` in `bootstrap/ci/terraform.tfvars`, then `tools/apply.py` for `bootstrap/ci`: project, webhook, connection, role and log group go away.
+  2. Uninstall the GitHub App "AWS Connector for GitHub" in the GitHub settings.
+
+  Then Claude checks: `aws codebuild list-projects`, `list-source-credentials`, `codeconnections list-connections`, the roles under `/rl/ci/`, and `gh api repos/pdobesh/project45b/hooks` (the CodeBuild webhook must be gone).
 
 ### Phase 7 — ADR, README, understanding check (45 min)
 - ADR 0001, written as a comparison with the evidence of Phases 5–6:
