@@ -589,7 +589,7 @@ Progress (branch `phase-8-drift`):
 | A pull request shows `ci` and a masked plan comment | Phase 3; link in the README |
 | A merge waits for approval in `lab`, then applies the saved plan; the record is in the job summary | Phase 4: `docs/evidence/ci-runs/2026-12-15-first-apply-run.md` (`apply_record.py` output, hash check in the job log) |
 | No AWS credential in GitHub | `docs/evidence/no-aws-secrets/2026-12-16.md`: one secret, `ACCOUNT_ID`; no variables |
-| Negative tests saved | `docs/evidence/negative-tests/`: O-1 to O-3 and Q4-a/Q4-b in `2026-12-16-oidc-negative-tests.md`; O-4 (Phase 5, owner), C-1 and C-2 (Phase 6) still open |
+| Negative tests saved | `docs/evidence/negative-tests/`: O-1 to O-3 and Q4-a/Q4-b in `2026-12-16-oidc-negative-tests.md`; C-2 in `docs/evidence/ci-runs/2026-12-16-codebuild-runner-runs.md`. **Not done on purpose:** O-4 (Phase 5) and C-1 (Phase 6) need a second GitHub account, which the owner does not have. U1, U2 (partly) and U6 stay unanswered, and ADR 0001 says so |
 | `rl-ci-apply` cannot change any resource of `bootstrap/ci/` | `docs/evidence/policy-check/` (`verify.ps1`) and `terraform test` |
 | Build minutes and cost of the experiment | README table from `tools/build_minutes.py` |
 | The experiment left nothing behind | Phase 6 teardown output |
