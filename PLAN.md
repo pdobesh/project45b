@@ -503,11 +503,9 @@ Progress (scratch branch `scratch/phase-5-negative-tests`, pull request #8; evid
   The ADR says so and keeps the rule of section 7: approve no fork run. The pull request guard of the job and the fork approval setting are the only controls that were seen working, and the second one is the owner's click.
 - Step 6, `tools/build_minutes.py` (2026-12-18): the six builds of `rl-ci-cb` ran 19–39 s each and are billed as 1 minute each, 6 minutes in total (`docs/evidence/ci-runs/2026-12-18-billed-minutes.txt`), plus 1 minute of the probe build. The free tier is 100 minutes a month and covers ARM small. The Price List API returns no CodeBuild products and the pricing page names no figure for arm1.small, so no price is calculated. Cost Explorer shows no CodeBuild cost for December.
 - Step 7, teardown, started (2026-12-18): the pull request that deletes `codebuild-experiment.yml`. The checker keeps its rules for the workflow (its tests use them) and `bootstrap/ci/experiment.tf` stays with the default mode `off`, as the record of the experiment.
-- Next, owner:
-  1. `codebuild_experiment = "off"` in `bootstrap/ci/terraform.tfvars`, then `tools/apply.py` for `bootstrap/ci`: project, webhook, connection, role and log group go away.
-  2. Uninstall the GitHub App "AWS Connector for GitHub" in the GitHub settings.
-
-  Then Claude checks: `aws codebuild list-projects`, `list-source-credentials`, `codeconnections list-connections`, the roles under `/rl/ci/`, and `gh api repos/pdobesh/project45b/hooks` (the CodeBuild webhook must be gone).
+- Step 7, teardown, done (2026-12-18): the workflow is deleted (PR #18) and the owner applied `bootstrap/ci` with mode `off` (9 destroyed, apply log). Read-only checks afterwards (`docs/evidence/ci-runs/2026-12-18-teardown-check.txt`): no CodeBuild project, no source credentials, no connection, no `/aws/codebuild/` log group, no repository webhook; `rl-ci-plan` and `rl-ci-apply` unchanged. The owner chose not to uninstall the GitHub App "AWS Connector for GitHub": it stays installed on this repository without a connection, and can be removed at any time. The ADR records that.
+- Phase 6 is finished. Left open: tests C-1 (U1, U2, U6) and O-4 (Phase 5) need a second GitHub account.
+- Next: Phase 7 (ADR and README), and the open owner items of Phase 5.
 
 ### Phase 7 — ADR, README, understanding check (45 min)
 - ADR 0001, written as a comparison with the evidence of Phases 5–6:
