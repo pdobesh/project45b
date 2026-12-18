@@ -1,0 +1,13 @@
+Teardown of the CodeBuild experiment, checked read-only on 2026-12-18 after the owner's apply of
+bootstrap/ci with codebuild_experiment = "off" (14:43Z, 0 to add, 0 to change, 9 to destroy).
+
+aws codebuild list-projects                      : (empty)
+aws codebuild list-source-credentials            : (empty)
+aws codeconnections list-connections             : (empty)
+aws logs describe-log-groups /aws/codebuild      : (empty)
+gh api repos/pdobesh/project45b/hooks            : 0 webhooks
+roles under /rl/ci/ of this project              : rl-ci-apply, rl-ci-plan (unchanged)
+other roles under that path                      : two roles of another repository (created 2026-12-17,
+                                                   trust pinned to that repository and its workflows)
+GitHub App "AWS Connector for GitHub"            : not uninstalled (owner's decision); it has no
+                                                   connection on the AWS side any more
